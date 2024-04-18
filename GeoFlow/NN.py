@@ -66,6 +66,7 @@ class NN(Model):
     # attributes `cls.toinputs` and `cls.tooutputs`.
     toinputs = None
     tooutputs = None
+    renamed_outputs = None
 
     def __init__(self,
                  input_shapes: dict,
@@ -237,7 +238,8 @@ class NN(Model):
             loaded_weights = loaded_layer.get_weights()
             current_layer.set_weights(loaded_weights)
 
-    def launch_training(self, tfdataset, use_tune: bool = False):
+    def launch_training(self, tfdataset, use_tune: bool = False,
+                        tfdataset_val=None):
         """
         Fit the model to the dataset.
 
@@ -249,6 +251,7 @@ class NN(Model):
         :param use_tune: Whether `ray[tune]` is used in training or not. This
                          modifies the way callbacks and checkpoints are logged.
         :param use_tune: bool
+        :param tfdataset_val:  A TensorFlow `Dataset` used for validation
         """
         epochs = self.params.epochs + self.current_epoch
 
@@ -270,6 +273,7 @@ class NN(Model):
                  callbacks=callbacks,
                  initial_epoch=self.current_epoch,
                  steps_per_epoch=self.params.steps_per_epoch,
+                 validation_data=tfdataset_val,
                  max_queue_size=10,
                  use_multiprocessing=False)
 
@@ -335,7 +339,12 @@ def find_latest_checkpoint(logdir: str):
     """
     expr = re.compile(r"checkpoint_[0-9]*")
     checkpoints = []
-    for file in listdir(logdir):
+    try:
+        files = listdir(logdir)
+    except FileNotFoundError:
+        return None
+
+    for file in files:
         has_checkpoint_format = expr.match(file)
         is_checkpoint = isfile(file)
         is_model = exists(join(logdir, file, "saved_model.pb"))
