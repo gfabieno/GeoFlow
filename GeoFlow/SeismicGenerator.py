@@ -123,7 +123,7 @@ class Acquisition:
             elif self.configuration == 'full':
                 gmax = self.model.NX - self.Npad
 
-        gx0 = np.arange(gmin, gmax, self.dg) * self.model.dh
+        gx0 = np.arange(gmin, gmax+1, self.dg) * self.model.dh
         gsid = np.concatenate([np.full_like(gx0, s) for s in sid], axis=0)
         if self.configuration == 'inline':
             gx = np.concatenate([s + gx0 for s in sx], axis=0)
@@ -233,7 +233,7 @@ class SeismicGenerator(SeisCL):
         self.src_pos_all, self.rec_pos_all = acquire.set_rec_src()
         self.resampling = acquire.resampling
 
-        self.wavelet_generator = acquire.source_generator()
+        #self.wavelet_generator = acquire.source_generator()
 
     def compute_data(self, props: dict):
         """
