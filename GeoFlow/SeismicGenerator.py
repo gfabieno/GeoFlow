@@ -67,6 +67,10 @@ class Acquisition:
         # Whether to fill the surface with geophones or to use inline spread.
         # Either `'full'` or `'inline'`.
         self.configuration = 'full'
+        # Number of attenuation mechanism (L=0 elastic)
+        self.L = 0
+        # Frequencies of the attenuation mechanism
+        self.FL = np.array(15)
 
     def set_rec_src(self):
         """
@@ -87,10 +91,10 @@ class Acquisition:
         elif self.configuration == 'inline':
             # Compute several sources
             start_idx = self.Npad + 1
-            if self.gmin and self.gmin < 0:
+            if self.gmin is not None and self.gmin < 0:
                 start_idx += -self.gmin
             end_idx = self.model.NX - self.Npad
-            if self.gmax and self.gmax > 0:
+            if self.gmax is not None and self.gmax > 0:
                 end_idx += -self.gmax
             sx = np.arange(start_idx, end_idx, self.ds) * self.model.dh
         elif self.configuration == 'full':
@@ -108,14 +112,14 @@ class Acquisition:
                             np.full_like(sx, self.sourcetype)], axis=0)
 
         # Add receivers
-        if self.gmin:
+        if self.gmin is not None:
             gmin = self.gmin
         else:
             if self.configuration == 'inline':
                 gmin = -(self.model.NX-2*self.Npad) // 2
             elif self.configuration == 'full':
                 gmin = self.Npad
-        if self.gmax:
+        if self.gmax is not None:
             gmax = self.gmax
         else:
             if self.configuration == 'inline':
@@ -224,6 +228,8 @@ class SeismicGenerator(SeisCL):
         self.seisout = acquire.rectype  # Output pressure
         self.freesurf = int(acquire.fs)  # Free surface
         self.abs_type = acquire.abs_type # Absorbing boundary type
+        self.L = acquire.L  # Number of attenuation mechanism (L=0 elastic)
+        self.FL = acquire.FL  # Frequencies of the attenuation mechanism
 
         # Assign the GPU to SeisCL.
         nouse = np.arange(0, 16)

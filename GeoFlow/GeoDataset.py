@@ -17,6 +17,7 @@ import tensorflow as tf
 import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib import animation
+from natsort import natsorted as sorted
 
 from GeoFlow.DatasetGenerator import DatasetGenerator
 from GeoFlow.SeismicGenerator import Acquisition
@@ -31,7 +32,6 @@ class GeoDataset:
     Define a specific dataset by inheriting from this class and changing the
     model parameters.
     """
-    name = "BaseDataset"
     basepath = os.path.abspath("Datasets")
 
     # Seed of the 1st model generated. Seeds for subsequent models are
@@ -61,6 +61,17 @@ class GeoDataset:
         self.files = {"train": [], "validate": [], "test": []}
         self.shuffled = None
         self._shapes = None
+
+    @property
+    def name(self):
+        if hasattr(self, "__name"):
+            return self.__name
+        else:
+            return type(self).__name__
+
+    @name.setter
+    def name(self, name):
+        self.__name = name
 
     def set_dataset(self):
         """
@@ -108,25 +119,29 @@ class GeoDataset:
         for el in phases:
             try:
                 files = fnmatch.filter(os.listdir(phases[el]), 'example_*')
+                files = sorted(files)
                 self.files[el] = [os.path.join(phases[el], f) for f in files]
             except FileNotFoundError:
                 pass
 
-    def generate_dataset(self, ngpu=1):
+    def generate_dataset(self, gpus=None, workdirs=None):
         """
-        Generate the training, testing and validation datasets with ngpus.
+        Generate the training, testing and validation datasets with GPUs.
         """
         seed0 = self.seed0
         self.generator.generate_dataset(self.datatrain, self.trainsize,
-                                        ngpu=ngpu, seed0=seed0)
+                                        seed0=seed0, gpus=gpus,
+                                        workdirs=workdirs)
 
         seed0 += self.trainsize
         self.generator.generate_dataset(self.datavalidate, self.validatesize,
-                                        ngpu=ngpu, seed0=seed0)
+                                        seed0=seed0, gpus=gpus,
+                                        workdirs=workdirs)
 
         seed0 += self.validatesize
         self.generator.generate_dataset(self.datatest, self.testsize,
-                                        ngpu=ngpu, seed0=seed0)
+                                        seed0=seed0, gpus=gpus,
+                                        workdirs=workdirs)
 
     def get_example(self, filename=None, phase="train", shuffle=True,
                     toinputs=None, tooutputs=None):
@@ -163,7 +178,7 @@ class GeoDataset:
                 self.shuffled = shuffle
             filename = self.files[phase].pop()
 
-        inputs, labels, weights = self.generator.read(filename)
+        inputs, labels, weights = self.generator.read(filename, toinputs, tooutputs)
         inputspre = {key: self.inputs[key].preprocess(inputs[key], labels)
                      for key in toinputs}
         labelspre = {}
@@ -307,7 +322,7 @@ class GeoDataset:
                 prednames = [rename for rename, name in renamed_outputs.items()
                              if name is not None]
             preds = self.generator.read_predictions(filename, pred_dir,
-                                                    prednames=prednames)
+                                                    prednames)
             rows.append(preds)
             preds_meta = deepcopy(outputs_meta)
             for output in preds_meta.values():
@@ -460,6 +475,10 @@ class GeoDataset:
         phases = {"train": self.datatrain,
                   "validate": self.datavalidate,
                   "test": self.datatest}
+
+        if phase == "validate" and self.validatesize == 0:
+            return
+
         pathstr = os.path.join(phases[phase], 'example_*')
         tfdataset = tf.data.Dataset.list_files(pathstr, shuffle=shuffle)
         tfdataset = tfdataset.cache()
@@ -467,7 +486,8 @@ class GeoDataset:
             tfdataset = tfdataset.shuffle(len(tfdataset),
                                           reshuffle_each_iteration=True)
         data, labels, weights, _ = self.get_example(toinputs=toinputs,
-                                                    tooutputs=tooutputs)
+                                                    tooutputs=tooutputs,
+                                                    phase=phase)
         data_shape = tuple(data[el].shape for el in toinputs)
         label_shapes = tuple((2, *labels[el].shape) for el in tooutputs)
         shapes = data_shape + label_shapes

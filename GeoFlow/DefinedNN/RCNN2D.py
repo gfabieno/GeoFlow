@@ -3,11 +3,15 @@
 Build a neural network for predicting v_p in 2D and in depth.
 """
 
+from os import getcwd
+from os.path import join
+
 import numpy as np
 import tensorflow as tf
 from tensorflow.keras import Model, Sequential, optimizers
-from tensorflow.keras.layers import Conv3D, Conv2D, LSTM, Permute, Input
-from tensorflow.keras.backend import max as reduce_max, reshape
+from tensorflow.keras.layers import (Conv3D, Conv2D, LSTM, Permute, Input,
+                                     ReLU, Dropout, Bidirectional)
+from tensorflow.keras.backend import reshape
 
 from GeoFlow.NN import Hyperparameters, NN
 from GeoFlow.Losses import ref_loss, v_compound_loss
@@ -19,16 +23,11 @@ class Hyperparameters(Hyperparameters):
         """
         Build the default hyperparameters for `RCNN2D`.
         """
-        # Checkpoint directory from which to restore the model. Defaults to the
-        # last checkpoint in `args.logdir`.
         self.restore_from = None
-
-        # Quantity of epochs, with `self.steps` iterations per epoch.
         self.epochs = 5
-        # Quantity of training iterations per epoch.
         self.steps_per_epoch = 100
-        # Quantity of examples per batch.
         self.batch_size = 50
+        self.seed = None
 
         # The learning rate.
         self.learning_rate = 8E-4
@@ -42,8 +41,8 @@ class Hyperparameters(Hyperparameters):
         # Whether to add noise or not to the data.
         self.add_noise = False
 
-        # A label. Set layers up to the decoder of `freeze_to` to untrainable.
-        self.freeze_to = None
+        # A list of NN components.
+        self.freeze = []
 
         # Convolution kernels of the encoder head.
         self.encoder_kernels = [[15, 1, 1],
@@ -78,9 +77,6 @@ class Hyperparameters(Hyperparameters):
         # Dilation of the CNNs between RNNs, a list of length 3.
         self.cnn_dilation = None
 
-        # Whether to crop depth dimension to minimal water depth or not.
-        self.crop_water = False
-
 
 class RCNN2D(NN):
     """
@@ -102,8 +98,6 @@ class RCNN2D(NN):
                                      qties_filters=params.encoder_filters,
                                      input_shape=inputs['shotgather'].shape,
                                      batch_size=batch_size)
-        if params.freeze_to in ['ref', 'vrms', 'vint', 'vdepth']:
-            self.encoder.trainable = False
 
         self.rcnn = build_rcnn(reps=7,
                                kernel=params.rcnn_kernel,
@@ -112,23 +106,30 @@ class RCNN2D(NN):
                                input_shape=self.encoder.output_shape,
                                batch_size=batch_size,
                                name="time_rcnn")
-        if params.freeze_to in ['ref', 'vrms', 'vint', 'vdepth']:
-            self.rcnn.trainable = False
+
+        self.rvcnn = build_rcnn(reps=6,
+                                kernel=(1, 2, 1),
+                                qty_filters=params.rcnn_filters,
+                                dilation_rate=(1, 1, 1),
+                                strides=(1, 2, 1),
+                                padding='valid',
+                                input_shape=self.rcnn.output_shape,
+                                batch_size=batch_size,
+                                name="rvcnn")
+
+        shape_before_pooling = np.array(self.rcnn.output_shape)
+        shape_after_pooling = tuple(shape_before_pooling[[0, 1, 3, 4]])
 
         self.decoder['ref'] = Conv2D(1, params.decode_ref_kernel,
                                      padding='same',
                                      activation='sigmoid',
-                                     input_shape=self.rcnn.output_shape,
+                                     input_shape=shape_after_pooling,
                                      batch_size=batch_size, name="ref")
 
-        shape_before_pooling = np.array(self.rcnn.output_shape)
-        shape_after_pooling = tuple(shape_before_pooling[[0, 1, 3, 4]])
         self.rnn['vrms'] = build_rnn(units=200,
                                      input_shape=shape_after_pooling,
                                      batch_size=batch_size,
                                      name="rnn_vrms")
-        if params.freeze_to in ['vrms', 'vint', 'vdepth']:
-            self.rnn['vrms'].trainable = False
 
         input_shape = self.rnn['vrms'].output_shape
         if params.use_cnn:
@@ -138,22 +139,18 @@ class RCNN2D(NN):
                                       input_shape=input_shape,
                                       batch_size=batch_size,
                                       name="cnn_vrms")
-            if params.freeze_to in ['vrms', 'vint', 'vdepth']:
-                self.cnn['vrms'].trainable = False
             input_shape = input_shape[:-1] + (params.cnn_filters,)
 
         self.decoder['vrms'] = Conv2D(1, params.decode_kernel, padding='same',
-                                      activation='sigmoid',
                                       input_shape=input_shape,
                                       batch_size=batch_size,
+                                      use_bias=False,
                                       name="vrms")
 
         self.rnn['vint'] = build_rnn(units=200,
                                      input_shape=input_shape,
                                      batch_size=batch_size,
                                      name="rnn_vint")
-        if params.freeze_to in ['vint', 'vdepth']:
-            self.rnn['vint'].trainable = False
 
         input_shape = self.rnn['vint'].output_shape
         if params.use_cnn:
@@ -163,23 +160,23 @@ class RCNN2D(NN):
                                       input_shape=input_shape,
                                       batch_size=batch_size,
                                       name="cnn_vint")
-            if params.freeze_to in ['vint', 'vdepth']:
-                self.cnn['vint'].trainable = False
             input_shape = input_shape[:-1] + (params.cnn_filters,)
 
         self.decoder['vint'] = Conv2D(1, params.decode_kernel, padding='same',
-                                      activation='sigmoid',
                                       input_shape=input_shape,
                                       batch_size=batch_size,
+                                      use_bias=False,
                                       name="vint")
 
         vint_shape = input_shape[1:-1] + (1,)
-        crop_water = params.crop_water
         self.time_to_depth = build_time_to_depth_converter(self.dataset,
                                                            vint_shape,
                                                            batch_size,
-                                                           crop_water,
                                                            name="vdepth")
+
+        for layer in params.freeze:
+            layer = eval('self.' + layer)
+            layer.trainable = False
 
     def call(self, inputs: dict):
         params = self.params
@@ -188,23 +185,21 @@ class RCNN2D(NN):
 
         data_stream = self.encoder(inputs["shotgather"])
         data_stream = self.rcnn(data_stream)
-        with tf.name_scope("global_pooling"):
-            data_stream = reduce_max(data_stream, axis=2, keepdims=False)
+        data_stream = self.rvcnn(data_stream)
+        data_stream = data_stream[:, :, 0]
 
         outputs['ref'] = self.decoder['ref'](data_stream)
 
         data_stream = self.rnn['vrms'](data_stream)
         if params.use_cnn:
             data_stream = self.cnn['vrms'](data_stream)
-
         outputs['vrms'] = self.decoder['vrms'](data_stream)
 
         data_stream = self.rnn['vint'](data_stream)
         if params.use_cnn:
             data_stream = self.cnn['vint'](data_stream)
-
-        data_stream = self.rnn['vint'](data_stream)
         outputs['vint'] = self.decoder['vint'](data_stream)
+
         outputs['vdepth'] = self.time_to_depth(outputs['vint'])
 
         return {out: outputs[out] for out in self.tooutputs}
@@ -228,16 +223,29 @@ class RCNN2D(NN):
         if skip_mismatch or not by_name:
             raise NotImplementedError
 
-        loaded_model = tf.keras.models.load_model(filepath, compile=False)
-        current_layer_names = [l.name for l in self.layers]
+        try:
+            loaded_model = tf.keras.models.load_model(filepath, compile=False)
+        except RuntimeError:
+            print(
+                "WARNING: Could not use transfer learning on loaded model. "
+                "Loading weights as they are."
+            )
+            filepath = join(getcwd(), filepath, 'variables', 'variables')
+            Model.load_weights(self, filepath)
+            return
+        current_layer_names = [layer.name for layer in self.layers]
         for loaded_layer in loaded_model.layers:
             name = loaded_layer.name
+            if name == "rcnn_pooling":  # Allow backwards compatibility.
+                name = "rvcnn"
             if name not in current_layer_names:
                 print(f"Loading layer {name} skipped.")
                 continue
             current_layer = self.get_layer(name)
             current_weights = current_layer.get_weights()
             loaded_weights = loaded_layer.get_weights()
+            if len(current_weights) != len(loaded_weights):
+                loaded_weights = insert_layers(loaded_weights, current_weights)
             current_weights = broadcast_weights(loaded_weights,
                                                 current_weights)
             current_layer.set_weights(current_weights)
@@ -259,32 +267,43 @@ class RCNN2D(NN):
         for lbl in self.tooutputs:
             if lbl == 'ref':
                 losses[lbl] = ref_loss()
+            elif lbl == 'vrms':
+                losses[lbl] = v_compound_loss(
+                    alpha=.0, beta=.0, normalize=True,
+                )
             else:
-                losses[lbl] = v_compound_loss()
+                losses[lbl] = v_compound_loss(normalize=True)
             losses_weights[lbl] = self.params.loss_scales[lbl]
 
         return losses, losses_weights
 
 
-def broadcast_weights(loaded_weights: np.ndarray, current_weights: np.ndarray):
+def broadcast_weights(loaded_weights: np.ndarray, current_weights: np.ndarray,
+                      rescale_current: float = .1):
     """
     Broadcast `loaded_weights` on `current_weights`.
 
-    Extend the loaded weights along one missing dimension and rescale the
-    weights to account for the duplication. This is equivalent to using an
-    average in the missing dimension.
+    Extend the loaded weights along one missing dimension and fill additional
+    kernel elements with the newly initialized weights, rescaled by
+    `rescale_current`. This is equivalent to initializing weights in the lower
+    dimensional setting, plus a noise contribution of the newly initialized
+    weights `current_weights` off-middle.
 
     :param loaded_weights: The weights of the recovered checkpoint.
     :type loaded_weights: np.ndarray
     :param current_weights: The current weights of the model, which will be
-                            overridden.
+                            partly overridden.
     :type current_weights: np.ndarray
+    :param rescale_current: A scaling factor applied on the newly initialized
+                            weights `current_weights`.
+    :type rescale_current: float
     """
     for i, (current, loaded) in enumerate(zip(current_weights,
                                               loaded_weights)):
         if current.shape != loaded.shape:
             assert_broadcastable(current, loaded,
-                                 "Weights are not compatible.")
+                                 f"Weights are not compatible. Input shapes "
+                                 f"were {current.shape} and {loaded.shape}")
             mismatches = np.not_equal(current.shape,
                                       loaded.shape)
             mismatch_idx = np.nonzero(mismatches)[0]
@@ -293,18 +312,77 @@ def broadcast_weights(loaded_weights: np.ndarray, current_weights: np.ndarray):
                                           "implemented for weights "
                                           "with more than 1 "
                                           "mismatching dimension.")
-            # Extend `loaded` in the missing dimension and rescale
-            # it to account for the addition of duplicated layers.
+            # Insert the loaded weights in the middle of the new dimension.
             mismatch_idx = mismatch_idx[0]
-            repeats = current.shape[mismatch_idx]
-            loaded = np.repeat(loaded, repeats,
-                               axis=mismatch_idx)
-            loaded /= repeats
-            noise = np.random.uniform(0, np.amax(loaded)*1E-2,
-                                      size=loaded.shape)
-            loaded += noise
+            length = current.shape[mismatch_idx]
+            assert length % 2 == 1, ("The size of the new dimension must be "
+                                     "odd.")
+            current *= rescale_current
+            current = np.swapaxes(current, mismatch_idx, 0)
+            loaded = np.swapaxes(loaded, mismatch_idx, 0)
+            current[length//2] = loaded[0]
+            loaded = np.swapaxes(current, 0, mismatch_idx)
         current_weights[i] = loaded
     return current_weights
+
+
+def insert_layers(loaded_weights: np.ndarray, current_weights: np.ndarray,
+                  rescale_current: float = .1):
+    """
+    Insert layers from `current_weights` that are missing in `loaded_weights`.
+
+    Insert the missing weights, set the weights on the diagonal and at the
+    middle of the new dimension to `1` and set other weights with the newly
+    initialized weights, rescaled by `rescale_current`. This is equivalent to
+    initializing weights in the lower dimensional setting, plus a noise
+    contribution of the newly initialized weights `current_weights`
+    off-diagonal.
+
+    This is mostly used for the purpose of adding layers to `RCNN2D.encoder`.
+    Therefore, convolutional layers are assumed and the last two dimensions of
+    each weight array (filter dimensions) are supposed equal.
+
+    :param loaded_weights: The weights of the recovered checkpoint.
+    :type loaded_weights: np.ndarray
+    :param current_weights: The current weights of the model, which will be
+                            partly overridden.
+    :type current_weights: np.ndarray
+    :param rescale_current: A scaling factor applied on the newly initialized
+                            weights `current_weights`.
+    :type rescale_current: float
+    """
+    current_kernels = current_weights[::2]
+    current_biases = current_weights[1::2]
+    loaded_kernels = iter(loaded_weights[::2])
+    loaded_biases = iter(loaded_weights[1::2])
+
+    loaded_weights = []
+    is_loaded_consumed = True
+    for current, current_bias in zip(current_kernels, current_biases):
+        is_loaded_exhausted = False
+        try:
+            if is_loaded_consumed:
+                loaded = next(loaded_kernels)
+                loaded_bias = next(loaded_biases)
+            is_loaded_consumed = False
+        except StopIteration:
+            is_loaded_exhausted = True
+        if is_loaded_exhausted or current.shape != loaded.shape:
+            current *= rescale_current
+            new_dim_idx = np.nonzero(np.array(current.shape) > 1)[0][0]
+            length = current.shape[new_dim_idx]
+            assert length % 2 == 1, ("The size of the new dimension must "
+                                     "be odd.")
+            current = np.swapaxes(current, new_dim_idx, 0)
+            diagonal = np.identity(current.shape[-1], dtype=bool)
+            current[length//2, ..., diagonal] = 1
+            current = np.swapaxes(current, 0, new_dim_idx)
+        else:
+            current = loaded
+            current_bias = loaded_bias
+            is_loaded_consumed = True
+        loaded_weights += [current, current_bias]
+    return loaded_weights
 
 
 def build_encoder(kernels, qties_filters, dilation_rates, input_shape,
@@ -331,11 +409,14 @@ def build_encoder(kernels, qties_filters, dilation_rates, input_shape,
                                                   dilation_rates):
         encoder.add(Conv3D(qty_filters, kernel, dilation_rate=dilation_rate,
                            padding='same'))
+        encoder.add(ReLU())
+        encoder.add(Dropout(.5))
     return encoder
 
 
 def build_rcnn(reps, kernel, qty_filters, dilation_rate, input_shape,
-               batch_size, input_dtype=tf.float32, name="rcnn"):
+               batch_size, strides=(1, 1, 1), padding='same',
+               input_dtype=tf.float32, name="rcnn"):
     """
     Build a RCNN (recurrent convolution neural network).
 
@@ -355,15 +436,17 @@ def build_rcnn(reps, kernel, qty_filters, dilation_rate, input_shape,
 
     data_stream = input
     conv_3d = Conv3D(qty_filters, kernel, dilation_rate=dilation_rate,
-                     padding='same')
+                     strides=strides, padding=padding)
+    activation = ReLU()
     for _ in range(reps):
         data_stream = conv_3d(data_stream)
+        data_stream = activation(data_stream)
     rcnn = Model(inputs=input, outputs=data_stream, name=name)
     return rcnn
 
 
 def build_rnn(units, input_shape, batch_size, input_dtype=tf.float32,
-              name="rnn"):
+              bidirectional=False, name="rnn"):
     """
     Build a LSTM acting on dimension 1 (the time dimension).
 
@@ -382,6 +465,9 @@ def build_rnn(units, input_shape, batch_size, input_dtype=tf.float32,
     data_stream = reshape(data_stream,
                           [batches*shots, timesteps, filter_dim])
     lstm = LSTM(units, return_sequences=True)
+    if bidirectional:
+        lstm = Bidirectional(lstm)
+        units *= 2
     data_stream = lstm(data_stream)
     data_stream = reshape(data_stream,
                           [batches, shots, timesteps, units])
@@ -400,5 +486,8 @@ def assert_broadcastable(arr1: np.ndarray, arr2: np.ndarray,
         np.broadcast(arr1, arr2)
     except ValueError:
         if message is None:
-            message = "Arrays are not compatible for broadcasting."
+            message = (
+                f"Arrays are not compatible for broadcasting. Input arrays "
+                f"have shapes {arr1.shape} and {arr2.shape}."
+            )
         raise AssertionError(message)

@@ -12,6 +12,7 @@ import tensorflow as tf
 from tensorflow.keras import Model
 from tensorflow.keras.layers import Input
 from tensorflow.keras.callbacks import TensorBoard, ModelCheckpoint
+from tensorflow.config import list_physical_devices
 from ray.tune.integration.keras import TuneReportCheckpointCallback
 
 from GeoFlow.GeoDataset import GeoDataset
@@ -42,6 +43,7 @@ class Hyperparameters(Namespace):
         - `epochs`: Quantity of epochs, with `self.steps` iterations per epoch.
         - `step_per_epoch`: Quantity of training iterations per epoch.
         - `batch_size`: Quantity of examples per batch.
+        - `seed`: Seed set at the start of training.
 
         :param is_training: Whether the model is initialized for training or
                             not. This allows building a different network at
@@ -73,6 +75,7 @@ class NN(Model):
                  params: Hyperparameters,
                  dataset: GeoDataset,
                  checkpoint_dir: str,
+                 devices: list = None,
                  run_eagerly: bool = False):
         """
         Build and restore the network.
@@ -92,21 +95,41 @@ class NN(Model):
         :type dataset: GeoDataset
         :param checkpoint_dir: The root folder for checkpoints.
         :type checkpoint_dir: str
+        :param devices: The list of devices to distribute the model on, such as
+                        `[0, 1]`, which will translate to `['/gpu:0',
+                        '/gpu:1']`. Defaults to using all GPUs.
+        :type devices: list
         :param run_eagerly: Whether to run the model in eager mode or not.
         :type run_eagerly: bool
         """
-        strategy = tf.distribute.MirroredStrategy()
+        if devices:
+            all_gpus = list_physical_devices('GPU')
+            devices = [':'.join(gpu.name.split(':')[-2:]) for gpu in all_gpus
+                       if int(gpu.name.split(':')[-1]) in devices]
+        strategy = tf.distribute.MirroredStrategy(devices)
         with strategy.scope():
             super().__init__()
             self.params = params
             self.dataset = dataset
             self.checkpoint_dir = checkpoint_dir
+            tf.random.set_seed(self.params.seed)
             inputs = self.build_inputs(input_shapes)
             self._set_inputs(inputs)
             self.build_network(inputs)
             self.setup(run_eagerly)
             self.initialize(input_shapes)
             self.current_epoch = self.restore(self.params.restore_from)
+
+    @property
+    def name(self):
+        if hasattr(self, "__name"):
+            return self.__name
+        else:
+            return type(self).__name__
+
+    @name.setter
+    def name(self, name):
+        self.__name = name
 
     def build_inputs(self, inputs_shape: dict):
         """
@@ -238,20 +261,26 @@ class NN(Model):
             loaded_weights = loaded_layer.get_weights()
             current_layer.set_weights(loaded_weights)
 
-    def launch_training(self, tfdataset, use_tune: bool = False,
-                        tfdataset_val=None):
+    def launch_training(self, tfdataset, tfvalidate=None,
+                        use_tune: bool = False, callbacks: tuple = ()):
         """
         Fit the model to the dataset.
 
         :param tfdataset: A TensorFlow `Dataset` object created from
                           `GeoFlow.GeoDataset.tfdataset`. `tfdataset` must
                           output pairs of data and labels, but labels are
-                          ignored at inference time.
+                          ignored at inference time. `tfdataset` contains the
+                          training data.
         :type tfdataset: tf.data.Dataset
+        :param tfvalidate: A TensorFlow `Dataset` object created from
+                          `GeoFlow.GeoDataset.tfdataset`. `tfvalidate` must
+                          output pairs of data and labels, but labels are
+                          ignored at inference time. `tfvalidate` contains the
+                          validation data.
+        :type tfvalidate: tf.data.Dataset
         :param use_tune: Whether `ray[tune]` is used in training or not. This
                          modifies the way callbacks and checkpoints are logged.
         :param use_tune: bool
-        :param tfdataset_val:  A TensorFlow `Dataset` used for validation
         """
         epochs = self.params.epochs + self.current_epoch
 
@@ -262,18 +291,18 @@ class NN(Model):
                                                WEIGHTS_NAME),
                                           save_freq='epoch',
                                           save_weights_only=False)
-            callbacks = [tensorboard, checkpoints]
+            callbacks = [tensorboard, checkpoints, *callbacks]
         else:
             tune_report = TuneReportCheckpointCallback(filename='.',
                                                        frequency=1)
             tune_report._checkpoint._cp_count = self.current_epoch + 1
-            callbacks = [tune_report]
+            callbacks = [tune_report, *callbacks]
         self.fit(tfdataset,
+                 validation_data=tfvalidate,
                  epochs=epochs,
                  callbacks=callbacks,
                  initial_epoch=self.current_epoch,
                  steps_per_epoch=self.params.steps_per_epoch,
-                 validation_data=tfdataset_val,
                  max_queue_size=10,
                  use_multiprocessing=False)
 
@@ -305,7 +334,7 @@ class NN(Model):
         if savedir is None:
             # Save the predictions to a subfolder that has the name of the
             # network.
-            savedir = type(self).__name__
+            savedir = self.name
         savedir = join(self.dataset.datatest, savedir)
         if not isdir(savedir):
             mkdir(savedir)
@@ -322,7 +351,10 @@ class NN(Model):
                 evaluated[lbl] = out[..., 0]
 
             for i, example in enumerate(data["filename"]):
-                example = example.numpy().decode("utf-8")
+                try:
+                    example = example.numpy().decode("utf-8")
+                except AttributeError:
+                    example = example[0]
                 exampleid = int(example.split("_")[-1])
                 example_evaluated = {lbl: out[i]
                                      for lbl, out in evaluated.items()}
@@ -339,20 +371,22 @@ def find_latest_checkpoint(logdir: str):
     """
     expr = re.compile(r"checkpoint_[0-9]*")
     checkpoints = []
-    try:
-        files = listdir(logdir)
-    except FileNotFoundError:
+    if not exists(logdir):
         return None
-
-    for file in files:
+    for file in listdir(logdir):
         has_checkpoint_format = expr.match(file)
         is_checkpoint = isfile(file)
         is_model = exists(join(logdir, file, "saved_model.pb"))
         if has_checkpoint_format and (is_checkpoint or is_model):
             checkpoints.append(file.split("_")[-1].split(".")[0])
-    checkpoints = [int(f) for f in checkpoints]
     if checkpoints:
-        restore_from = str(max(checkpoints))
+        has_leading_zeros = checkpoints[0][0] == '0'
+        if has_leading_zeros:
+            checkpoints = sorted(checkpoints)
+            restore_from = checkpoints[-1]
+        else:
+            checkpoints = [int(f) for f in checkpoints]
+            restore_from = str(max(checkpoints))
         restore_from = join(logdir, f"checkpoint_{restore_from}")
     else:
         restore_from = None

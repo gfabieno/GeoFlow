@@ -11,6 +11,9 @@ from typing import Dict, List
 
 import numpy as np
 import h5py as h5
+from filelock import FileLock, Timeout
+from tensorflow.config import list_physical_devices
+from SeisCL.SeisCL import SeisCLError
 
 from GeoFlow.EarthModel import EarthModel
 from GeoFlow.SeismicGenerator import SeismicGenerator, Acquisition
@@ -25,7 +28,7 @@ class DatasetGenerator:
     def __init__(self, model: EarthModel, acquire: Acquisition,
                  outputs: Dict[str, GraphOutput],
                  inputs: Dict[str, GraphInput],
-                 gpu: int = 0):
+                 gpu: int = 0, workdir: str = None):
         """
         Generate a dataset as implied by the arguments.
 
@@ -42,8 +45,10 @@ class DatasetGenerator:
         self.outputs = outputs
         self.inputs = inputs
         self.acquire = acquire
+        if workdir is None:
+            workdir = f"workdir{gpu}"
         self.seismic = SeismicGenerator(acquire, model, gpu=gpu,
-                                        workdir="workdir%d" % gpu)
+                                        workdir=workdir)
 
     def new_example(self, seed):
         """
@@ -63,11 +68,13 @@ class DatasetGenerator:
 
         return inputs, labels, weights
 
-    def read(self, filename: str):
+    def read(self, filename: str, toinputs: list = None, tooutputs: list = None):
         """
         Read one example from hdf5 file.
 
         :param filename: Name of the file.
+        :param toinputs: List of inputs to read.
+        :param tooutputs: List of outputs to read.
 
         :returns:
             inputs: A dictionary of inputs' name-data pairs.
@@ -75,13 +82,16 @@ class DatasetGenerator:
             weights: A dictionary of weights' name-values pairs.
         """
         with h5.File(filename, "r") as file:
-            inputs = {key: file[key][:] for key in self.inputs}
-            labels = {key: file[key][:] for key in self.outputs}
-            weights = {key: file[key+"_w"][:] for key in self.outputs}
+            if toinputs is None:
+                toinputs = self.inputs
+            if tooutputs is None:
+                tooutputs = self.outputs
+            inputs = {key: file[key][:] for key in toinputs}
+            labels = {key: file[key][:] for key in tooutputs}
+            weights = {key: file[key+"_w"][:] for key in tooutputs}
         return inputs, labels, weights
 
-    def read_predictions(self, filename: str, load_dir: str,
-                         prednames: List[str] = None):
+    def read_predictions(self, filename: str, load_dir: str, tooutputs: list = None):
         """
         Read one example's predictions from hdf5 file.
 
@@ -90,18 +100,17 @@ class DatasetGenerator:
                          directory to restore the predictions from. Defaults to
                          the name of the network class. This should typically
                          be the network's name.
-        :param prednames  A list of prediction names to read. Default
-                         to self.outputs.
+        :param tooutputs: List of outputs to read predictions
 
         :returns:
             preds: A dictionary of predictions' name-values pairs.
         """
         directory, filename = os.path.split(filename)
         filename = os.path.join(directory, load_dir, filename)
-        if prednames is None:
-            prednames = self.outputs
         with h5.File(filename, "r") as file:
-            preds = {key: file[key][:] for key in prednames
+            if tooutputs is None:
+                tooutputs = self.outputs
+            preds = {key: file[key][:] for key in tooutputs
                      if file[key].size > 1}
         return preds
 
@@ -154,7 +163,8 @@ class DatasetGenerator:
                          savepath: str,
                          nexamples: int,
                          seed0: int = None,
-                         ngpu: int = 3):
+                         gpus: list = None,
+                         workdirs: list = None):
         """
         Create a dataset on multiple GPUs.
 
@@ -162,22 +172,31 @@ class DatasetGenerator:
         :param nexamples: Quantity of examples to generate.
         :param seed0: First seed of the first example in the dataset. Seeds are
                       incremented by 1 at each example.
-        :param ngpu: Quantity of available GPUs for data creation.
+        :param gpus: List of GPU IDs for data creation. Defaults to all GPUs.
 
         """
-        if not os.path.isdir(savepath):
+        try:
             os.makedirs(savepath)
+        except FileExistsError:
+            pass
+        if gpus is None:
+            #TODO do not rely on tensorflow to list gpu
+            gpus = [device.name for device in list_physical_devices('GPU')]
+            gpus = [int(gpu.split(':')[-1]) for gpu in gpus]
+        if workdirs is None:
+            workdirs = [f"workdir{gpu}" for gpu in gpus]
 
         exampleids = Queue()
         for el in np.arange(seed0, seed0 + nexamples):
             exampleids.put(el)
         generators = []
-        for jj in range(ngpu):
+        for i, workdir in zip(gpus, workdirs):
             sg = self.__class__(model=self.model,
                                 acquire=self.acquire,
                                 inputs=self.inputs,
                                 outputs=self.outputs,
-                                gpu=jj)
+                                gpu=i,
+                                workdir=workdir)
             thisgen = DatasetProcess(savepath, sg, exampleids)
             thisgen.start()
             generators.append(thisgen)
@@ -220,8 +239,20 @@ class DatasetProcess(Process):
                 break
             except queue.Empty:
                 break
-            filename = "example_%d" % seed
-            if not os.path.isfile(os.path.join(self.savepath, filename)):
-                data, labels, weights = self.data_generator.new_example(seed)
-                self.data_generator.write(seed, self.savepath, data, labels,
-                                          weights, filename=filename)
+            filename = f"example_{seed}"
+            filepath = os.path.join(self.savepath, filename)
+            if not os.path.isfile(filepath):
+                try:
+                    with FileLock(filepath + '.lock', timeout=0):
+                        example = self.data_generator.new_example(seed)
+                        data, labels, weights = example
+                        self.data_generator.write(seed, self.savepath, data,
+                                                  labels, weights,
+                                                  filename=filename)
+                except Timeout:
+                    continue
+                except (IndexError, ValueError, SeisCLError) as error:
+                    print(f"WARNING: {error}")
+                    os.remove(filepath + '.lock')
+                else:
+                    os.remove(filepath + '.lock')

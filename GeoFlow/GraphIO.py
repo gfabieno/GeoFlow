@@ -44,8 +44,8 @@ class GraphOutput:
         self.acquire = acquire
         self.model = model
 
-    def plot(self, data, weights=None, axs=[None], cmap='inferno',
-             vmin=None, vmax=None, clip=1, ims=[None]):
+    def plot(self, data, weights=None, axs=None, cmap='inferno',
+             vmin=None, vmax=None, clip=1, ims=None):
         """
         Plot the output.
 
@@ -62,6 +62,10 @@ class GraphOutput:
 
         :return: Return values of each `ax.imshow`.
         """
+        if axs is None:
+            axs = [None]
+        if ims is None:
+            ims = [None]
         if vmin is None:
             vmin = self.model.vp_min
         if vmax is None:
@@ -72,19 +76,29 @@ class GraphOutput:
             weights = weights.astype(bool)
             data[~weights] = np.nan
         for i, (im, ax) in enumerate(zip(ims, axs)):
+            is_1d = data.shape[1] == 1
+            y = np.arange(len(data))
             if im is None:
-                ims[i] = ax.imshow(data,
-                                   interpolation='bilinear',
-                                   cmap=cmap,
-                                   vmin=vmin, vmax=vmax,
-                                   aspect='auto')
+                if is_1d:
+                    ims[i], = ax.plot(data.flatten(), y)
+                    ax.set_xlim(vmin, vmax)
+                    ax.set_ylim(len(y)-1, 0)
+                else:
+                    ims[i] = ax.imshow(data,
+                                       interpolation='bilinear',
+                                       cmap=cmap,
+                                       vmin=vmin, vmax=vmax,
+                                       aspect='auto')
+                    plt.colorbar(ims[i], ax=ax)
                 ax.set_title(f"{self.meta_name}: {self.name}", fontsize=16,
                              fontweight='bold')
-                plt.colorbar(ims[i], ax=ax)
             else:
-                ax = im.axes
-                ax.imshow(np.zeros_like(data), cmap='Greys', aspect='auto')
-                im.set_array(data)
+                if is_1d:
+                    im.set_data(data, y)
+                else:
+                    ax = im.axes
+                    ax.imshow(np.zeros_like(data), cmap='Greys', aspect='auto')
+                    im.set_array(data)
 
         return ims
 
@@ -113,7 +127,7 @@ class GraphOutput:
         :return:
             data: The preprocessed data ready to be fed to the network.
         """
-        raise NotImplementedError
+        return label, weight
 
     def postprocess(self, label):
         """
@@ -124,7 +138,7 @@ class GraphOutput:
         :return:
             labels: The preprocessed output.
         """
-        raise NotImplementedError
+        return label
 
 
 class Reftime(GraphOutput):
@@ -135,17 +149,18 @@ class Reftime(GraphOutput):
         self.identify_direct = False
         self.train_on_shots = False
 
-    def plot(self, data, weights=None, axs=[None], cmap='Greys',
-             vmin=0, vmax=1, clip=1, ims=[None]):
+    def plot(self, data, weights=None, axs=None, cmap='Greys',
+             vmin=0, vmax=1, clip=1, ims=None):
         if self.meta_name in ['Output', 'Predictions']:
-            cmap = 'Greys'
-            vmin, vmax = -.2, 1
+            is_1d = data.reshape([data.shape[0], -1]).shape[1] == 1
+            if not is_1d:
+                vmin, vmax = -.2, 1
         else:
-            cmap = 'Greys_r'
+            cmap = cmap + '_r'
         return super().plot(data, weights, axs, cmap, vmin, vmax, clip, ims)
 
     def generate(self, data, props):
-        vp, vs, rho = props["vp"], props["vs"], props["rho"]
+        vp = props["vp"]
         refs = np.zeros((self.acquire.NT, vp.shape[1]))
         for ii in range(vp.shape[1]):
             refs[:, ii] = generate_reflections_ttime(vp[:, ii],
@@ -158,9 +173,12 @@ class Reftime(GraphOutput):
                                                      self.acquire.minoffset,
                                                      self.identify_direct)
         refs = refs[::self.acquire.resampling, :]
-        return refs, np.ones_like(refs)
+        weight = np.ones_like(refs)
 
-    def preprocess(self, label, weight):
+        refs, weight = self.resample(refs, weight)
+        return refs, weight
+
+    def resample(self, label, weight):
         src_pos_all, rec_pos_all = self.acquire.set_rec_src()
         if not self.train_on_shots:
             _, datapos = sortcmp(None, src_pos_all, rec_pos_all)
@@ -173,11 +191,7 @@ class Reftime(GraphOutput):
 
         label = label[:, ind1:ind2:self.acquire.ds]
         weight = weight[:, ind1:ind2:self.acquire.ds]
-
         return label, weight
-
-    def postprocess(self, label):
-        return label
 
 
 class Vrms(Reftime):
@@ -187,7 +201,7 @@ class Vrms(Reftime):
         return GraphOutput.plot(self, *args, **kwargs)
 
     def generate(self, data, props):
-        vp, vs, rho = props["vp"], props["vs"], props["rho"]
+        vp = props["vp"]
         vrms = np.zeros((self.acquire.NT, vp.shape[1]))
         for ii in range(vp.shape[1]):
             vrms[:, ii] = calculate_vrms(vp[:, ii],
@@ -214,13 +228,16 @@ class Vrms(Reftime):
         refs = refs[::self.acquire.resampling, :]
         tweights = np.ones_like(vrms)
         for ii in range(vp.shape[1]):
-            i_t = np.argwhere(refs[:, ii] > 0.1).flatten()[-1]
-            tweights[i_t:, ii] = 0
+            try:
+                i_t = np.argwhere(refs[:, ii] > 0.1).flatten()[-1]
+                tweights[i_t:, ii] = 0
+            except IndexError:
+                tweights[:, ii] = 0
 
+        vrms, tweights = self.resample(vrms, tweights)
         return vrms, tweights
 
     def preprocess(self, label, weight):
-        label, weight = super().preprocess(label, weight)
         vmin, vmax = self.model.properties["vp"]
         label = (label-vmin) / (vmax-vmin)
         return label, weight
@@ -234,7 +251,7 @@ class Vint(Vrms):
     name = "vint"
 
     def generate(self, data, props):
-        vp, vs, rho = props["vp"], props["vs"], props["rho"]
+        vp = props["vp"]
         vint = np.zeros((self.acquire.NT, vp.shape[1]))
         z0 = int(self.acquire.source_depth / self.model.dh)
         t = np.arange(0, self.acquire.NT, 1) * self.acquire.dt
@@ -257,9 +274,13 @@ class Vint(Vrms):
         refs = refs[::self.acquire.resampling, :]
         tweights = np.ones_like(vint)
         for ii in range(vp.shape[1]):
-            i_t = np.argwhere(refs[:, ii] > 0.1).flatten()[-1]
-            tweights[i_t:, ii] = 0
+            try:
+                i_t = np.argwhere(refs[:, ii] > 0.1).flatten()[-1]
+                tweights[i_t:, ii] = 0
+            except IndexError:
+                tweights[:, ii] = 0
 
+        vint, tweights = self.resample(vint, tweights)
         return vint, tweights
 
 
@@ -273,7 +294,7 @@ class Vdepth(Vrms):
         self.model_smooth_x = 0
 
     def generate(self, data, props):
-        vp, vs, rho = props["vp"], props["vs"], props["rho"]
+        vp = props["vp"]
         z0 = int(self.acquire.source_depth / self.model.dh)
         refs = np.zeros((self.acquire.NT, vp.shape[1]))
         for ii in range(vp.shape[1]):
@@ -298,23 +319,25 @@ class Vdepth(Vrms):
                 dweights[mask, ii] = 0
                 dweights[dweights[:, ii] != 0, ii] = 1
             except IndexError:
-                dweights[:, ii] = 1
+                dweights[:, ii] = 0
 
+        # Smooth the velocity model.
+        if self.model_smooth_x != 0 or self.model_smooth_t != 0:
+            vp = smooth_velocity_wavelength(vp,
+                                            self.model.dh,
+                                            self.model_smooth_t,
+                                            self.model_smooth_x)
+
+        vp, dweights = self.resample(vp, dweights)
         return vp, dweights
 
     def preprocess(self, label, weight):
-        # Smooth the velocity model.
-        if self.model_smooth_x != 0 or self.model_smooth_t != 0:
-            label = smooth_velocity_wavelength(label,
-                                               self.model.dh,
-                                               self.model_smooth_t,
-                                               self.model_smooth_x)
-
         label, weight = super().preprocess(label, weight)
         # We can predict velocities under the source and receiver arrays only.
         sz = int(self.acquire.source_depth / self.model.dh)
         label = label[sz:, :]
-        weight = weight[sz:, :]
+        if weight is not None:
+            weight = weight[sz:, :]
 
         return label, weight
 
@@ -324,13 +347,13 @@ class Vsdepth(Vrms):
 
     def generate(self, data, props):
         vs = props["vs"]
-        return vs, np.ones_like(vs)
+        indx = int(vs.shape[1]//2)
+        vs = vs[:, [indx]]
+        weight = np.ones_like(vs)
+        weight = weight[:, [indx]]
+        return vs, weight
 
     def preprocess(self, label, weight):
-        # TODO Find a way to get v_s min and max.
-        indx = int(label.shape[1]//2)
-        label = label[:, indx]
-        weight = weight[:, indx]
         vmin, vmax = self.model.properties["vs"]
         label = (label-vmin) / (vmax-vmin)
         return label, weight
@@ -339,14 +362,22 @@ class Vsdepth(Vrms):
         vmin, vmax = self.model.properties["vs"]
         return label*(vmax-vmin) + vmin
 
+    def plot(self, data, weights=None, axs=None, cmap='inferno',
+             vmin=None, vmax=None, clip=1, ims=None):
+        if vmin is None:
+            vmin = self.model.properties["vs"][0]
+        if vmax is None:
+            vmax = self.model.properties["vs"][1]
+
+        return GraphOutput.plot(self, data, weights=weights, axs=axs,
+                                cmap=cmap, vmin=vmin, vmax=vmax, clip=clip,
+                                ims=ims)
+
 
 class Vpdepth(Vdepth):
     name = "vpdepth"
 
     def preprocess(self, label, weight):
-        indx = int(label.shape[1]//2)
-        label = label[:, indx]
-        weight = weight[:, indx]
         vmin, vmax = self.model.properties["vp"]
         label = (label-vmin) / (vmax-vmin)
         return label, weight
@@ -361,8 +392,8 @@ class GraphInput:
         self.acquire = acquire
         self.model = model
 
-    def plot(self, data, weights, axs, cmap='Greys', vmin=None,
-             vmax=None, clip=0.1, ims=[None]):
+    def plot(self, data, weights=None, axs=None, cmap='Greys', vmin=None,
+             vmax=None, clip=0.1, ims=None):
         """
         Plot this input using default values.
 
@@ -379,6 +410,10 @@ class GraphInput:
 
         :return: Return values of each `ax.imshow`.
         """
+        if axs is None:
+            axs = [None]
+        if ims is None:
+            ims = [None]
         if vmax is None:
             vmax = np.amax(data) * clip
         if vmin is None:
@@ -472,14 +507,18 @@ class ShotGather(GraphInput):
     def naxes(self):
         return 1 if self.is_1d else 2
 
-    def plot(self, data, weights, axs, cmap='Greys', vmin=None,
+    def plot(self, data, weights=None, axs=None, cmap='Greys', vmin=None,
              vmax=None, clip=0.05, ims=None):
+        if axs is None:
+            axs = [None]
+        if ims is None:
+            ims = [None]
         if self.is_1d:
             return super().plot(data, weights, axs, cmap, vmin, vmax, clip,
                                 ims)
         else:
             first_panel = data[:, :, 0]
-            [first_panel] = super().plot(first_panel, weights,
+            [first_panel] = super().plot(first_panel, None,
                                          [axs[0]], cmap, vmin, vmax,
                                          clip, [ims[0]])
             if self.train_on_shots:
@@ -500,11 +539,13 @@ class ShotGather(GraphInput):
                 sx = np.array(sx)
                 gx = rec_pos[0, :]
                 data_cmps = ((sx+gx)/2/binsize).astype(int) * binsize
-                dcmp = np.abs(data_cmps[1] - data_cmps[0]) / 2
+                offsets = gx - sx
+                ind = np.lexsort((offsets, data_cmps))
+                data_cmps = data_cmps[ind]
                 valid_cmps, data_cmps = valid_cmps[None, :], data_cmps[:, None]
-                valid_idx = ((valid_cmps-dcmp < data_cmps)
-                             & (data_cmps < valid_cmps+dcmp)).any(axis=1)
+                valid_idx = np.isclose(data_cmps, valid_cmps).any(axis=1)
                 rec_pos = rec_pos[:, valid_idx]
+            data = np.transpose(data, axes=[0, 2, 1, 3])
 
             offset = [np.abs(rec_pos[0, i]-src_pos[0, int(rec_pos[3, i])])
                       for i in range(rec_pos.shape[1])]
@@ -563,6 +604,7 @@ class ShotGather(GraphInput):
         data /= trace_rms + eps
         panel_max = np.amax(data, axis=(0, 1), keepdims=True)
         data /= panel_max + eps
+        data *= 1000
 
         return data
 
@@ -596,10 +638,13 @@ def make_output_from_shotgather(shotgather):
 class Dispersion(GraphInput):
     name = "dispersion"
 
-    def __init__(self, acquire: Acquisition, model: EarthModel, cmax, cmin):
+    def __init__(self, acquire: Acquisition, model: EarthModel, cmax, cmin,
+                 fmin, fmax, c_log=False, f_log=False):
         self.acquire = acquire
         self.model = model
         self.cmax, self.cmin = cmax, cmin
+        self.fmax, self.fmin = fmax, fmin
+        self.c_log, self.f_log = c_log, f_log
 
     def generate(self, data):
         src_pos, rec_pos = self.acquire.set_rec_src()
@@ -607,7 +652,7 @@ class Dispersion(GraphInput):
         d, fr, c = dispersion_curve(data, rec_pos[0], dt, src_pos[0, 0],
                                     minc=self.cmax, maxc=self.cmin)
         f = fr.reshape(fr.size)
-        mask = (f > 0) & (f < 100)
+        mask = (f > self.fmin) & (f < self.fmax)
         d = d[:, mask]
         d = abs(d)
         d = (d-d.min()) / (d.max()-d.min())
