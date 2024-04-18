@@ -291,11 +291,14 @@ class Vdepth(Vrms):
                                  axis=0) + self.acquire.tdelay
         dweights = dweights - 2 * np.sum(self.model.dh / vp[:z0, :], axis=0)
         for ii in range(vp.shape[1]):
-            i_t = np.argwhere(refs[:, ii] > 0.1).flatten()[-1]
-            threshold = i_t * self.acquire.dt * self.acquire.resampling
-            mask = dweights[:, ii] >= threshold
-            dweights[mask, ii] = 0
-            dweights[dweights[:, ii] != 0, ii] = 1
+            try:
+                i_t = np.argwhere(refs[:, ii] > 0.1).flatten()[-1]
+                threshold = i_t * self.acquire.dt * self.acquire.resampling
+                mask = dweights[:, ii] >= threshold
+                dweights[mask, ii] = 0
+                dweights[dweights[:, ii] != 0, ii] = 1
+            except IndexError:
+                dweights[:, ii] = 1
 
         return vp, dweights
 
@@ -383,6 +386,7 @@ class GraphInput:
 
         data = np.reshape(data, [data.shape[0], -1])
         if weights is not None:
+            weights = np.reshape(weights, [data.shape[0], -1])
             weights = weights.astype(bool)
             data[~weights] = np.nan
         for i, (im, ax) in enumerate(zip(ims, axs)):
