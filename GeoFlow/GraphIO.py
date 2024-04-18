@@ -18,7 +18,7 @@ from GeoFlow.SeismicUtilities import (smooth_velocity_wavelength,
                                       dispersion_curve)
 
 
-class GraphOutput:
+class GraphIO:
     """
     Generate the output, label and weight of a network.
 
@@ -67,9 +67,11 @@ class GraphOutput:
         if ims is None:
             ims = [None]
         if vmin is None:
-            vmin = self.model.vp_min
+            if self.name in self.model.properties:
+                vmin = self.model.properties[self.name][0]
         if vmax is None:
-            vmax = self.model.vp_max
+            if self.name in self.model.properties:
+                vmax = self.model.properties[self.name][0]
 
         data = np.reshape(data, [data.shape[0], -1])
         if weights is not None:
@@ -106,13 +108,12 @@ class GraphOutput:
         """
         Output the labels and weights from a dict of earth properties.
 
-        :param data: The modeled seismic data.
+        :param data: The modeled data.
         :param props: A dictionary of properties' name-values pairs.
 
         :return:
             labels: An array of labels.
-            weights: An array of weights. When computing the loss, the outputs
-                     and labels are multiplied by weight.
+            weights: An array of weights, if desired.
         """
         raise NotImplementedError
 
@@ -122,7 +123,7 @@ class GraphOutput:
 
         :param labels: An array containing the labels.
         :param weights: An array containing the weight. When computing the
-                        loss, the outputs and labels are multiplied by weight.
+                        loss, the graphios and labels are multiplied by weight.
 
         :return:
             data: The preprocessed data ready to be fed to the network.
@@ -131,7 +132,7 @@ class GraphOutput:
 
     def postprocess(self, label):
         """
-        Postprocess the outputs.
+        Postprocess the graphios.
 
         :param label: The output to postprocess.
 
@@ -141,7 +142,7 @@ class GraphOutput:
         return label
 
 
-class Reftime(GraphOutput):
+class Reftime(GraphIO):
     name = "ref"
 
     def __init__(self, model: EarthModel, acquire: Acquisition):
@@ -198,7 +199,7 @@ class Vrms(Reftime):
     name = "vrms"
 
     def plot(self, *args, **kwargs):
-        return GraphOutput.plot(self, *args, **kwargs)
+        return GraphIO.plot(self, *args, **kwargs)
 
     def generate(self, data, props):
         vp = props["vp"]
@@ -369,9 +370,9 @@ class Vsdepth(Vrms):
         if vmax is None:
             vmax = self.model.properties["vs"][1]
 
-        return GraphOutput.plot(self, data, weights=weights, axs=axs,
-                                cmap=cmap, vmin=vmin, vmax=vmax, clip=clip,
-                                ims=ims)
+        return GraphIO.plot(self, data, weights=weights, axs=axs,
+                            cmap=cmap, vmin=vmin, vmax=vmax, clip=clip,
+                            ims=ims)
 
 
 class Vpdepth(Vdepth):
@@ -383,80 +384,8 @@ class Vpdepth(Vdepth):
         return label, weight
 
 
-class GraphInput:
-    meta_name = "Input"
-    name = "BaseInput"
-    naxes = 1
 
-    def __init__(self, acquire: Acquisition, model: EarthModel):
-        self.acquire = acquire
-        self.model = model
-
-    def plot(self, data, weights=None, axs=None, cmap='Greys', vmin=None,
-             vmax=None, clip=0.1, ims=None):
-        """
-        Plot this input using default values.
-
-        :param data: The data to plot.
-        :param weights: The weights associated to a particular example.
-        :param axs: The axes on which to plot.
-        :param cmap: The colormap.
-        :param vmin: Minimum value of the colormap. If None, defaults to
-                     `-clip * np.amax(data)`.
-        :param vmax: Maximum value of the colormap. If None, defaults to
-                     `clip * np.amax(data)`.
-        :param clip: Clipping of the data.
-        :param ims: If provided, the images' data is updated.
-
-        :return: Return values of each `ax.imshow`.
-        """
-        if axs is None:
-            axs = [None]
-        if ims is None:
-            ims = [None]
-        if vmax is None:
-            vmax = np.amax(data) * clip
-        if vmin is None:
-            vmin = -vmax
-
-        data = np.reshape(data, [data.shape[0], -1])
-        if weights is not None:
-            weights = np.reshape(weights, [data.shape[0], -1])
-            weights = weights.astype(bool)
-            data[~weights] = np.nan
-        for i, (im, ax) in enumerate(zip(ims, axs)):
-            if im is None:
-                ims[i] = ax.imshow(data,
-                                   interpolation='bilinear',
-                                   cmap=cmap,
-                                   vmin=vmin, vmax=vmax,
-                                   aspect='auto')
-                ax.set_title(f"{self.meta_name}: {self.name}", fontsize=16,
-                             fontweight='bold')
-            else:
-                im.set_array(data)
-
-        return ims
-
-    def generate(self, data):
-        """
-        Compute the graph input from the modeled data to be saved on disk.
-        """
-        return data
-
-    def preprocess(self, data, labels):
-        """
-        Preprocess the data before feeding it to the network.
-
-        :param data: The input data.
-        :param labels: A dictionary of labels' name-value pairs.
-
-        :param data: The preprocessed data ready to be fed to the network.
-       """
-        return data
-
-
-class ShotGather(GraphInput):
+class ShotGather(GraphIO):
     name = "shotgather"
 
     def __init__(self,
@@ -514,8 +443,23 @@ class ShotGather(GraphInput):
         if ims is None:
             ims = [None]
         if self.is_1d:
-            return super().plot(data, weights, axs, cmap, vmin, vmax, clip,
-                                ims)
+            data = np.reshape(data, [data.shape[0], -1])
+            if weights is not None:
+                weights = np.reshape(weights, [data.shape[0], -1])
+                weights = weights.astype(bool)
+                data[~weights] = np.nan
+            for i, (im, ax) in enumerate(zip(ims, axs)):
+                if im is None:
+                    ims[i] = ax.imshow(data,
+                                       interpolation='bilinear',
+                                       cmap=cmap,
+                                       vmin=vmin, vmax=vmax,
+                                       aspect='auto')
+                    ax.set_title(f"{self.meta_name}: {self.name}", fontsize=16,
+                                 fontweight='bold')
+                else:
+                    im.set_array(data)
+            return ims
         else:
             first_panel = data[:, :, 0]
             [first_panel] = super().plot(first_panel, None,
@@ -568,21 +512,13 @@ class ShotGather(GraphInput):
 
             return first_panel, offset_gather
 
-    def preprocess(self, data, labels):
+    def preprocess(self, data, weights):
         # Add random noises to the data.
         if self.random_time_scaling:
             dt = self.acquire.dt * self.acquire.resampling
             data = random_time_scaling(data, dt)
         if self.mute_dir:
-            vp = labels["vdepth"]
-            wind_length = int(2 / self.acquire.peak_freq / self.acquire.dt
-                              / self.acquire.resampling)
-            s, r = self.acquire.set_rec_src()
-            offsets = [r[0, ii] - s[0, int(r[3, ii])]
-                       for ii in range(r.shape[1])]
-            data = top_mute(data, vp[0], wind_length, offsets,
-                            self.acquire.dt * self.acquire.resampling,
-                            self.acquire.tdelay)
+            raise NotImplementedError("Direct arrival muting no longer supported")
         if self.random_static:
             data = random_static(data, self.random_static_max)
         if self.random_noise:
@@ -606,36 +542,10 @@ class ShotGather(GraphInput):
         data /= panel_max + eps
         data *= 1000
 
-        return data
+        return data, weights
 
 
-def make_output_from_shotgather(shotgather):
-    """
-    Make a `GraphOutput` out of a `ShotGather` for autoencoding purposes.
-    """
-    shotgather = deepcopy(shotgather)
-    shotgather.name = "reconstructed"
-    old_preprocess = shotgather.preprocess
-
-    def generate(data, props):
-        return data, np.ones_like(data)
-
-    def preprocess(label, weight):
-        label = old_preprocess(label, None)
-        label = label[..., 0]
-        weight = np.expand_dims(weight, axis=-1)
-        return label, weight
-
-    def postprocess(label):
-        return label
-
-    shotgather.generate = generate
-    shotgather.preprocess = preprocess
-    shotgather.postprocess = postprocess
-    return shotgather
-
-
-class Dispersion(GraphInput):
+class Dispersion(GraphIO):
     name = "dispersion"
 
     def __init__(self, acquire: Acquisition, model: EarthModel, cmax, cmin,

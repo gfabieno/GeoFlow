@@ -210,11 +210,10 @@ class DatasetPermafrost(GeoDataset):
     def __init__(self, noise=False):
         super().__init__()
         if noise:
-            for input in self.inputs.values():
-                input.random_static = True
-                input.random_static_max = 1
-                input.random_noise = True
-                input.random_noise_max = 0.02
+            self.graphios[ShotGather.name].random_static = True
+            self.graphios[ShotGather.name].random_static_max = 1
+            self.graphios[ShotGather.name].random_noise = True
+            self.graphios[ShotGather.name].random_noise_max = 0.022
 
     def set_dataset(self):
         self.trainsize = 5
@@ -249,19 +248,17 @@ class DatasetPermafrost(GeoDataset):
         acquire.source_depth = 12.5
         acquire.receiver_depth = 12.5
 
-        inputs = {ShotGather.name: ShotGather(model=model, acquire=acquire),
+        graphios = {ShotGather.name: ShotGather(model=model, acquire=acquire),
                   Dispersion.name: Dispersion(model=model, acquire=acquire,
-                                              cmax=5000, cmin=1000)}
-        outputs = {Vsdepth.name: Vsdepth(model=model, acquire=acquire),
+                                              cmax=5000, cmin=1000),
+                   Vsdepth.name: Vsdepth(model=model, acquire=acquire),
                    Vpdepth.name: Vpdepth(model=model, acquire=acquire)}
 
-        for name in inputs:
-            inputs[name].train_on_shots = True
-        for name in outputs:
-            outputs[name].train_on_shots = True
-            outputs[name].identify_direct = False
+        for name in graphios:
+            graphios[name].train_on_shots = True
+            graphios[name].identify_direct = False
 
-        return model, acquire, inputs, outputs
+        return model, acquire, graphios
 
 
 if __name__ == "__main__":

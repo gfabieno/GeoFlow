@@ -18,6 +18,7 @@ import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib import animation
 from natsort import natsorted as sorted
+from collections import OrderedDict
 
 from GeoFlow.DatasetGenerator import DatasetGenerator
 from GeoFlow.SeismicGenerator import Acquisition
@@ -38,19 +39,30 @@ class GeoDataset:
     # incremented by 1.
     seed0 = 0
 
-    def __init__(self):
+    def __init__(self, trainsize=1000, validatesize=0, testsize=100,
+                 toinputs=None, tooutputs=None):
         """
         Initialize a GeoDataset.
+
+        :param trainsize: Number of examples in the training dataset.
+        :param validatesize: Number of examples in the validation dataset.
+        :param testsize: Number of examples in the test dataset.
+        :param toinputs: Dict containing name: name of graphio listing all
+                         desired inputs.
+        :param tooutputs: Dict containing name: name of graphio listing all
+                         desired outputs.
+
         """
-        self.trainsize = 10000
-        self.validatesize = 0
-        self.testsize = 100
-        (self.model, self.acquire,
-         self.inputs, self.outputs) = self.set_dataset()
+        self.trainsize = trainsize
+        self.validatesize = validatesize
+        self.testsize = testsize
+        self.toinputs = toinputs
+        self.tooutputs = tooutputs
+
+        (self.model, self.acquire, self.graphios) = self.set_dataset()
         self.generator = DatasetGenerator(model=self.model,
                                           acquire=self.acquire,
-                                          inputs=self.inputs,
-                                          outputs=self.outputs)
+                                          graphios=self.graphios)
 
         # Paths of the test, train and validation dataset.
         self.datatrain = os.path.join(self.basepath, self.name, "train")
@@ -82,14 +94,8 @@ class GeoDataset:
         :return:
             model: A `EarthModel` object that generates models.
             acquire: An `Acquisition` object that set data creation.
-            inputs: A dictionary of names and `GraphInput` objects that define
-                    the inputs of the graph, for instance `{graph_input.name:
-                    graph_input}` with `graph_input = GraphInput()`.
-            outputs: The parallel to `inputs` for graph outputs.
+            graphios: The parallel to `inputs` for graph graphios.
         """
-        self.trainsize = 10000
-        self.validatesize = 0
-        self.testsize = 100
 
         model = EarthModel()
         model.texture_xrange = 3
@@ -98,13 +104,13 @@ class GeoDataset:
         acquire = Acquisition(model=model)
         acquire.source_depth = (acquire.Npad + 2) * model.dh
         acquire.receiver_depth = (acquire.Npad + 2) * model.dh
-        inputs = {ShotGather.name: ShotGather(model=model, acquire=acquire)}
-        outputs = {Reftime.name: Reftime(model=model, acquire=acquire),
-                   Vrms.name: Vrms(model=model, acquire=acquire),
-                   Vint.name: Vint(model=model, acquire=acquire),
-                   Vdepth.name: Vdepth(model=model, acquire=acquire)}
+        graphios = {ShotGather.name: ShotGather(model=model, acquire=acquire),
+                    Reftime.name: Reftime(model=model, acquire=acquire),
+                    Vrms.name: Vrms(model=model, acquire=acquire),
+                    Vint.name: Vint(model=model, acquire=acquire),
+                    Vdepth.name: Vdepth(model=model, acquire=acquire)}
 
-        return model, acquire, inputs, outputs
+        return model, acquire, graphios
 
     def _getfilelist(self, phase=None):
         """
@@ -143,10 +149,10 @@ class GeoDataset:
                                         seed0=seed0, gpus=gpus,
                                         workdirs=workdirs)
 
-    def get_example(self, filename=None, phase="train", shuffle=True,
-                    toinputs=None, tooutputs=None):
+    def get_example(self, filename=None,  phase="train", shuffle=True, preprocess=True):
         """
-        Read an example from a file and apply preprocessing.
+        Read an example from a file and apply preprocessing if desired.
+
 
         :param filename: If provided, get the example in filename. If None, get
                          a random example for a file list provided by phase.
@@ -154,19 +160,15 @@ class GeoDataset:
                       the "phase" dataset.
         :param shuffle: If True, draws randomly an example, else give examples
                         in order.
-        :param toinputs: List of the name(s) of the inputs to the network.
-        :param tooutputs: List of the name(s) of the outputs of the network.
+        :param preprocess: If True, apply preprocessing to the data.
 
         :return:
-            inputspre: A dictionary of inputs' name-values pairs.
-            labelspre: A dictionary of labels' name-values pairs.
-            weightspre: A dictionary of weights' name-values pairs.
+            inputs: A dictionary of inputs' name-values pairs.
+            labels: A dictionary of labels' name-values pairs.
+            weights: A dictionary of weights' name-values pairs.
             filename: The filename of the example.
         """
-        if toinputs is None:
-            toinputs = [el for el in self.inputs]
-        if tooutputs is None:
-            tooutputs = [el for el in self.outputs]
+
 
         if filename is None:
             if not self.files[phase] or self.shuffled != shuffle:
@@ -178,75 +180,24 @@ class GeoDataset:
                 self.shuffled = shuffle
             filename = self.files[phase].pop()
 
-        inputs, labels, weights = self.generator.read(filename, toinputs, tooutputs)
-        inputspre = {key: self.inputs[key].preprocess(inputs[key], labels)
-                     for key in toinputs}
-        labelspre = {}
-        weightspre = {}
-        for key in tooutputs:
-            label, weight = self.outputs[key].preprocess(labels[key],
-                                                         weights[key])
-            labelspre[key] = label
-            weightspre[key] = weight
+        toread = list(set(list(self.toinputs.values())
+                          + list(self.tooutputs.values())))
+        features, weights = self.generator.read(filename, toread)
+        if preprocess:
+            for key in features:
+                processed = self.graphios[key].preprocess(features[key],
+                                                          weights[key])
+                features[key] = processed[0]
+                weights[key] = processed[1]
 
-        return inputspre, labelspre, weightspre, filename
+        inputs = {name: features[key] for name, key in self.toinputs.items()}
+        labels = {name: features[key] for name, key in self.tooutputs.items()}
+        weights = {name: weights[key] for name, key in self.tooutputs.items()}
 
-    def get_batch(self,
-                  batch_size: int,
-                  phase: str,
-                  toinput: str = None,
-                  tooutputs: List[str] = None):
-        """
-        Get a batch of data and outputs.
+        return inputs, labels, weights, filename
 
-        The format is compatible with `tf.Keras.Sequence`.
-
-        :param batch_size: The batch size.
-        :param toinput: The name of the input variable.
-        :param phase: The name of the phase. Either `"train"`, `"test"` or
-                      `"validate"`.
-        :param tooutputs: A list of names of the output variables.
-
-        :return:
-            inputs: The inputs, an array of size `[batch_size, input_size]`.
-            outputs: The labels, an array of size `[batch_size, 2,
-                     output_size]`. The items of the second dimension are the
-                     labels and weights, respectively.
-            filenames: A corresponding filename for each example in the batch.
-        """
-        if toinput is None:
-            toinput = list(self.inputs.keys())[0]
-        elif type(toinput) is list:
-            raise TypeError("get_batch only supports single inputs for now")
-
-        if tooutputs is None:
-            tooutputs = [el for el in self.outputs]
-
-        filenames = []
-        inputs = None
-        outputs = [None for _ in tooutputs]
-        for i in range(batch_size):
-            (data, labels,
-             weights, fname) = self.get_example(phase=phase,
-                                                toinputs=[toinput],
-                                                tooutputs=tooutputs)
-            filenames.append(fname)
-            if inputs is None:
-                input_size = data[toinput].shape
-                inputs = np.empty([batch_size, *input_size])
-            inputs[i] = data[toinput]
-            for j, name in enumerate(tooutputs):
-                if outputs[j] is None:
-                    out_shape = labels[name].shape
-                    outputs[j] = np.empty([batch_size, 2, *out_shape])
-                outputs[j][i] = [labels[name], weights[name]]
-
-        return inputs, outputs, filenames
-
-    def plot_example(self, filename=None, phase='train', toinputs=None,
-                     tooutputs=None, plot_preds=False, apply_weights=True,
-                     pred_dir=None, ims=None,
-                     renamed_outputs: Dict[str, str] = None):
+    def plot_example(self, filename=None, phase='train', plot_preds=False,
+                     apply_weights=True, preprocess=True, pred_dir=None, ims=None):
         """
         Plot the data and the labels of an example.
 
@@ -254,12 +205,11 @@ class GeoDataset:
                          a random example for a file list provided by phase.
         :param phase: Either "train", "test" or "validate". Get an example from
                       the "phase" dataset.
-        :param toinputs: List of the name(s) of the inputs to the network.
-        :param tooutputs: List of the name(s) of the outputs of the network.
         :param plot_preds: Whether or not to plot predictions.
         :param apply_weights: Whether to feed the weights to all `plot`
                               functions the images or to show the weights on
                               another row.
+        :param preprocess: If True, apply preprocessing to the data.
         :param pred_dir: The name of the subdirectory within the dataset test
                          directory to restore the predictions from. Defaults to
                          the name of the network class. This should typically
@@ -268,43 +218,16 @@ class GeoDataset:
         """
 
         (inputs, labels,
-         weights, filename) = self.get_example(filename=filename,
-                                               phase=phase,
-                                               toinputs=toinputs,
-                                               tooutputs=tooutputs)
-        if toinputs is None:
-            toinputs = [name for name in self.inputs.keys()]
-        if tooutputs is None:
-            tooutputs = [name for name in self.outputs.keys()]
-        if renamed_outputs is not None:
-            tooutputs = [rename for name, rename in renamed_outputs.items()
-                         if rename is not None]
-            newlabels = {}
-            newweights = {}
-            for rename, name in renamed_outputs.items():
-                if name in inputs:
-                    newlabels[rename] = inputs[name]
-                    newweights[rename] = np.ones_like(inputs[name])
-                elif name in labels:
-                    newlabels[rename] = labels[name]
-                    newweights[rename] = weights[name]
-            labels = newlabels
-            weights = newweights
+         weights, filename) = self.get_example(filename=filename, phase=phase,
+                                               preprocess=preprocess)
 
         rows = [inputs, labels]
-        inputs_meta = {input: self.inputs[input] for input in toinputs}
-        if renamed_outputs is None:
-            outputs_meta = {output: self.outputs[output]
-                            for output in tooutputs}
-        else:
-            outputs_meta = {}
-            for rename, name in renamed_outputs.items():
-                if name in self.outputs:
-                    outputs_meta[rename] = deepcopy(self.outputs[name])
-                elif name in self.inputs:
-                    outputs_meta[rename] = deepcopy(self.inputs[name])
-            for name, output in outputs_meta.items():
-                output.meta_name = name
+        inputs_meta = {name: deepcopy(self.graphios[key]) for name, key in self.toinputs.items()}
+        outputs_meta = {name: deepcopy(self.graphios[key]) for name, key in self.tooutputs.items()}
+        for el in inputs_meta.values():
+            el.meta_name = "Inputs"
+        for el in outputs_meta.values():
+            el.meta_name = "Outputs"
         rows_meta = [inputs_meta]
         if outputs_meta:
             rows_meta.append(outputs_meta)
@@ -316,11 +239,7 @@ class GeoDataset:
             rows_meta.append(weights_meta)
 
         if plot_preds:
-            if renamed_outputs is None:
-                prednames = tooutputs
-            else:
-                prednames = [rename for rename, name in renamed_outputs.items()
-                             if name is not None]
+            prednames = list(self.tooutputs.keys())
             preds = self.generator.read_predictions(filename, pred_dir,
                                                     prednames)
             rows.append(preds)
@@ -375,9 +294,8 @@ class GeoDataset:
 
         return fig, axs, ims
 
-    def animate(self, phase='train', toinputs=None, tooutputs=None,
-                renamed_outputs: Dict[str, str] = None,
-                plot_preds=False, apply_weights=True, pred_dir=None):
+    def animate(self, phase='train', plot_preds=False, apply_weights=True,
+                preprocess=True, pred_dir=None):
         """
         Produce an animation of a dataset.
 
@@ -385,21 +303,17 @@ class GeoDataset:
 
         :param phase: Which dataset to animate. Either `"train"`, `"test"` or
                       `"validate"`.
-        :param toinputs: List of the name(s) of the inputs to the network.
-        :param tooutputs: List of the name(s) of the outputs of the network.
         :param plot_preds: Whether or not to plot predictions.
         :param apply_weights: Whether to feed the weights to all `plot`
                               functions the images or to show the weights on
                               another row.
+        :param preprocess: If True, apply preprocessing to the data.
         :param pred_dir: The name of the subdirectory within the dataset test
                          directory to restore the predictions from. Defaults to
                          the name of the network class. This should typically
                          be the network's name.
         """
         fig, axs, ims = self.plot_example(phase=phase,
-                                          toinputs=toinputs,
-                                          tooutputs=tooutputs,
-                                          renamed_outputs=renamed_outputs,
                                           plot_preds=plot_preds,
                                           apply_weights=apply_weights,
                                           pred_dir=pred_dir)
@@ -407,9 +321,6 @@ class GeoDataset:
 
         def init():
             self.plot_example(phase=phase,
-                              toinputs=toinputs,
-                              tooutputs=tooutputs,
-                              renamed_outputs=renamed_outputs,
                               ims=ims,
                               plot_preds=plot_preds,
                               apply_weights=apply_weights, pred_dir=pred_dir)
@@ -417,9 +328,6 @@ class GeoDataset:
 
         def animate(_):
             self.plot_example(phase=phase,
-                              toinputs=toinputs,
-                              tooutputs=tooutputs,
-                              renamed_outputs=renamed_outputs,
                               ims=ims,
                               plot_preds=plot_preds,
                               apply_weights=apply_weights, pred_dir=pred_dir)
@@ -434,10 +342,6 @@ class GeoDataset:
     def tfdataset(self,
                   phase: str = "train",
                   shuffle: bool = True,
-                  tooutputs: List[str] = None,
-                  toinputs: List[str] = None,
-                  out2in: bool = False,
-                  renamed_outputs: Dict[str, str] = None,
                   batch_size: int = 1,
                   num_parallel_calls: int = tf.data.AUTOTUNE):
         """
@@ -445,14 +349,6 @@ class GeoDataset:
 
         :param phase: Either "train", "test" or "validate". Get an example from
                       the "phase" dataset.
-        :param tooutputs: The list of the name of the desired outputs.
-        :param toinputs: The list of the name of the inputs.
-        :param out2in: If True, all outputs are available as inputs as well
-        :param renamed_outputs: A dict containing the labels that must be copied
-                                under a different name.
-                                Has the format {new_name: old_name}. The new
-                                label can come from the `toputputs` list or
-                                `toinputs` list.
         :param shuffle: If True, shuffles the examples.
         :param batch_size: The size of a batch.
         :param num_parallel_calls: Number of parallel threads for data reading.
@@ -462,22 +358,16 @@ class GeoDataset:
         :return: A `tf.data.Dataset` object outputting the batch of examples.
         """
 
-        if toinputs is None:
-            toinputs = [el for el in self.inputs]
-        if tooutputs is None:
-            tooutputs = [el for el in self.outputs]
-        for x in toinputs:
-            for y in tooutputs:
-                if x == y:
-                    raise ValueError("toinputs and toouputs should have should "
-                                     "not share same elements but %s are found "
-                                     "in both " % x)
         phases = {"train": self.datatrain,
                   "validate": self.datavalidate,
                   "test": self.datatest}
 
         if phase == "validate" and self.validatesize == 0:
             return
+        if type(self.toinputs) is not OrderedDict:
+            self.toinputs  = OrderedDict(self.toinputs)
+        if type(self.tooutputs) is not OrderedDict:
+            self.tooutputs = OrderedDict(self.tooutputs)
 
         pathstr = os.path.join(phases[phase], 'example_*')
         tfdataset = tf.data.Dataset.list_files(pathstr, shuffle=shuffle)
@@ -485,59 +375,37 @@ class GeoDataset:
         if shuffle:
             tfdataset = tfdataset.shuffle(len(tfdataset),
                                           reshuffle_each_iteration=True)
-        data, labels, weights, _ = self.get_example(toinputs=toinputs,
-                                                    tooutputs=tooutputs,
-                                                    phase=phase)
-        data_shape = tuple(data[el].shape for el in toinputs)
-        label_shapes = tuple((2, *labels[el].shape) for el in tooutputs)
+        data, labels, weights, _ = self.get_example(phase=phase)
+        data_shape = tuple(data[el].shape for el in self.toinputs)
+        label_shapes = tuple((2, *labels[el].shape) for el in self.tooutputs)
         shapes = data_shape + label_shapes
-        names = toinputs + tooutputs
 
         def get_example(fname):
-            data, labels, weights, _ = self.get_example(filename=fname,
-                                                        toinputs=toinputs,
-                                                        tooutputs=tooutputs)
-            data = tuple(np.float32(data[el]) for el in toinputs)
+            data, labels, weights, _ = self.get_example(filename=fname)
+            data = tuple(np.float32(data[el]) for el in data)
             labels = tuple([np.float32(labels[el]), np.float32(weights[el])]
-                           for el in tooutputs)
-
+                           for el in labels)
             return data + labels
 
         def tf_fun(x):
-            output_type = ((tf.float32,) * len(toinputs)
-                           + (tf.float32,) * len(tooutputs))
+            output_type = ((tf.float32,) * len(self.toinputs)
+                           + (tf.float32,) * len(self.tooutputs))
             outs = tf.numpy_function(get_example, inp=[x], Tout=output_type)
             outs = tuple(tf.reshape(out, shape)
                          for out, shape in zip(outs, shapes))
 
-            nin = len(toinputs)
-            data = {el: outs[ii] for ii, el in enumerate(toinputs)}
-            if out2in:
-                for ii, el in enumerate(tooutputs):
-                    data[el] = outs[nin + ii][0]
+            nin = len(self.toinputs)
+            data = {el: outs[ii] for ii, el in enumerate(self.toinputs.keys())}
 
             data["filename"] = x
-            labels = {el: outs[nin + ii] for ii, el in enumerate(tooutputs)}
-            if renamed_outputs is not None:
-                labels = {}
-                for newname, oldname in renamed_outputs.items():
-                    if oldname is not None:
-                        ii = names.index(oldname)
-                        if oldname in toinputs:
-                            labels[newname] = tf.stack((outs[ii],
-                                                        tf.ones_like(outs[ii])))
-                        elif oldname in tooutputs:
-                            labels[newname] = outs[ii]
-                        else:
-                            labels[newname] = None
+            labels = {el: outs[nin + ii]
+                      for ii, el in enumerate(self.tooutputs.keys())}
 
             return data, labels
 
         tfdataset = tfdataset.map(tf_fun,
                                   num_parallel_calls=num_parallel_calls,
                                   deterministic=False)
-        # if phase in ["train", "validation"]:
-        #     tfdataset = tfdataset.repeat()
         tfdataset = tfdataset.batch(batch_size=batch_size,
                                     drop_remainder=True)
         tfdataset = tfdataset.prefetch(tf.data.AUTOTUNE)

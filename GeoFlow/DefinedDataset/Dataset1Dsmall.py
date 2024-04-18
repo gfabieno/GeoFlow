@@ -2,16 +2,12 @@
 
 from GeoFlow.GeoDataset import GeoDataset
 
-
 class Dataset1Dsmall(GeoDataset):
     def set_dataset(self):
-        model, acquire, inputs, outputs = super().set_dataset()
-        for name in inputs:
-            inputs[name].train_on_shots = True
-        for name in outputs:
-            outputs[name].train_on_shots = True
-
-        return model, acquire, inputs, outputs
+        model, acquire, graphios = super().set_dataset()
+        for name in graphios:
+            graphios[name].train_on_shots = True
+        return model, acquire, graphios
 
 
 if __name__ == "__main__":

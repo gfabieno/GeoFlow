@@ -17,7 +17,7 @@ from SeisCL.SeisCL import SeisCLError
 
 from GeoFlow.EarthModel import EarthModel
 from GeoFlow.SeismicGenerator import SeismicGenerator, Acquisition
-from GeoFlow.GraphIO import GraphOutput, GraphInput
+from GeoFlow.GraphIO import GraphIO
 
 
 class DatasetGenerator:
@@ -26,24 +26,21 @@ class DatasetGenerator:
     """
 
     def __init__(self, model: EarthModel, acquire: Acquisition,
-                 outputs: Dict[str, GraphOutput],
-                 inputs: Dict[str, GraphInput],
-                 gpu: int = 0, workdir: str = None):
+                 graphios: Dict[str, GraphIO], gpu: int = 0,
+                 workdir: str = None):
         """
         Generate a dataset as implied by the arguments.
 
         :param model: A `EarthModel` that can create the earth
                       properties.
         :param acquire: An Acquisition object controlling the data creation.
-        :param outputs: A dict of GraphOutput that generate the labels of the
-                        network from the generated data and earth properties.
-        :param inputs: A dict of GraphInput that generate the inputs of the
-                       netowrk from the generated data.
+        :param graphios: A dict of GraphIO that generate the inputs and labels
+                        of the network from the generated data and earth
+                        properties.
         :param gpu:    The GPU id to use for generating the data.
         """
         self.model = model
-        self.outputs = outputs
-        self.inputs = inputs
+        self.graphios = graphios
         self.acquire = acquire
         if workdir is None:
             workdir = f"workdir{gpu}"
@@ -58,38 +55,40 @@ class DatasetGenerator:
         """
         props, _, _ = self.model.generate_model(seed=seed)
         data = self.seismic.compute_data(props)
-        inputs = {key: self.inputs[key].generate(data) for key in self.inputs}
-        labels = {}
+
+        features = {}
         weights = {}
-        for name in self.outputs:
-            label, weight = self.outputs[name].generate(data, props)
-            labels[name] = label
+        for name in self.graphios:
+            label, weight = self.graphios[name].generate(data, props)
+            features[name] = label
             weights[name] = weight
 
-        return inputs, labels, weights
+        return features, weights
 
-    def read(self, filename: str, toinputs: list = None, tooutputs: list = None):
+    def read(self, filename: str, toread: list = None):
         """
         Read one example from hdf5 file.
 
         :param filename: Name of the file.
-        :param toinputs: List of inputs to read.
-        :param tooutputs: List of outputs to read.
+        :param toread: List of features to read.
 
         :returns:
-            inputs: A dictionary of inputs' name-data pairs.
-            labels: A dictionary of labels' name-values pairs.
+            features: A dictionary of toread' name-data pairs.
             weights: A dictionary of weights' name-values pairs.
         """
         with h5.File(filename, "r") as file:
-            if toinputs is None:
-                toinputs = self.inputs
-            if tooutputs is None:
-                tooutputs = self.outputs
-            inputs = {key: file[key][:] for key in toinputs}
-            labels = {key: file[key][:] for key in tooutputs}
-            weights = {key: file[key+"_w"][:] for key in tooutputs}
-        return inputs, labels, weights
+            if toread is None:
+                toread =  list(self.graphios.keys())
+            weights = {}
+            features = {}
+            for key in toread:
+                features[key] = file[key][:]
+                if key+"_w" in file.keys():
+                    weights[key] = file[key+"_w"][:]
+                else:
+                    weights[key] = None
+
+        return features, weights
 
     def read_predictions(self, filename: str, load_dir: str, tooutputs: list = None):
         """
@@ -100,29 +99,30 @@ class DatasetGenerator:
                          directory to restore the predictions from. Defaults to
                          the name of the network class. This should typically
                          be the network's name.
-        :param tooutputs: List of outputs to read predictions
+        :param tooutputs: List of graphios to read predictions
 
         :returns:
             preds: A dictionary of predictions' name-values pairs.
         """
         directory, filename = os.path.split(filename)
         filename = os.path.join(directory, load_dir, filename)
+        preds = {}
         with h5.File(filename, "r") as file:
             if tooutputs is None:
-                tooutputs = self.outputs
-            preds = {key: file[key][:] for key in tooutputs
-                     if file[key].size > 1}
+                tooutputs = self.graphios
+            for key in tooutputs:
+                name = key + "_pred"
+                if name in file.keys() and file[name].size > 1:
+                    preds[key] = file[key + "_pred"][:]
         return preds
 
-    def write(self, exampleid, savedir, inputs, labels, weights,
-              filename=None):
+    def write(self, exampleid, savedir, features, weights, filename=None):
         """
         Write one example in hdf5 format.
 
         :param exampleid: The example ID number.
         :param savedir The directory in which to save the example.
-        :param inputs: A dictionary of graph inputs' name-values pairs.
-        :param labels: A dictionary of graph labels' name-values pairs.
+        :param features: A dictionary of graph inputs-outputs' name-values pairs.
         :param weights:  A dictionary of graph weights' name-values pairs.
         :param filename: If provided, save the example in filename.
         """
@@ -132,20 +132,17 @@ class DatasetGenerator:
             filename = os.path.join(savedir, filename)
 
         with h5.File(filename, "w") as file:
-            for name in inputs:
-                file[name] = inputs[name]
-            for name in labels:
-                file[name] = labels[name]
+            for name in features:
+                file[name] = features[name]
             for name in weights:
-                file[name+"_w"] = weights[name]
+                if weights[name] is not None:
+                    file[name+"_w"] = weights[name]
 
     def write_predictions(self, exampleid, savedir, preds, filename=None):
         """
         :param exampleid: The example ID number.
         :param savedir The directory in which to save the example.
-        :param inputs: A dictionary of graph inputs' name-values pairs.
-        :param labels: A dictionary of graph labels' name-values pairs.
-        :param weights:  A dictionary of graph weights' name-values pairs.
+        :param preds: A dictionary of graph outputs' name-values pairs.
         :param filename: If provided, save the example in filename.
         """
         if filename is None:
@@ -155,9 +152,10 @@ class DatasetGenerator:
 
         with h5.File(filename, "w") as file:
             for name in preds:
-                if name in file.keys():
-                    del file[name]
-                file[name] = preds[name]
+                sname = name + "_pred"
+                if sname in file.keys():
+                    del file[sname]
+                file[sname] = preds[sname]
 
     def generate_dataset(self,
                          savepath: str,
@@ -193,8 +191,7 @@ class DatasetGenerator:
         for i, workdir in zip(gpus, workdirs):
             sg = self.__class__(model=self.model,
                                 acquire=self.acquire,
-                                inputs=self.inputs,
-                                outputs=self.outputs,
+                                graphios=self.graphios,
                                 gpu=i,
                                 workdir=workdir)
             thisgen = DatasetProcess(savepath, sg, exampleids)
@@ -244,11 +241,9 @@ class DatasetProcess(Process):
             if not os.path.isfile(filepath):
                 try:
                     with FileLock(filepath + '.lock', timeout=0):
-                        example = self.data_generator.new_example(seed)
-                        data, labels, weights = example
-                        self.data_generator.write(seed, self.savepath, data,
-                                                  labels, weights,
-                                                  filename=filename)
+                        feats, weights = self.data_generator.new_example(seed)
+                        self.data_generator.write(seed, self.savepath, feats,
+                                                  weights, filename=filename)
                 except Timeout:
                     continue
                 except (IndexError, ValueError, SeisCLError) as error:

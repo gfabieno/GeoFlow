@@ -11,11 +11,10 @@ class Dataset2Dtest(GeoDataset):
     def __init__(self, noise=False):
         super().__init__()
         if noise:
-            for input in self.inputs.values():
-                input.random_static = True
-                input.random_static_max = 1
-                input.random_noise = True
-                input.random_noise_max = 0.02
+            self.graphios[ShotGather.name].random_static = True
+            self.graphios[ShotGather.name].random_static_max = 1
+            self.graphios[ShotGather.name].random_noise = True
+            self.graphios[ShotGather.name].random_noise_max = 0.02
 
     def set_dataset(self):
         self.trainsize = 10
@@ -59,18 +58,16 @@ class Dataset2Dtest(GeoDataset):
         acquire.tdelay = 2.0 / (acquire.peak_freq - acquire.df)
         acquire.singleshot = False
 
-        inputs = {ShotGather.name: ShotGather(model=model, acquire=acquire)}
-        outputs = {Reftime.name: Reftime(model=model, acquire=acquire),
-                   Vrms.name: Vrms(model=model, acquire=acquire),
-                   Vint.name: Vint(model=model, acquire=acquire),
-                   Vdepth.name: Vdepth(model=model, acquire=acquire)}
-        for name in inputs:
-            inputs[name].train_on_shots = True
-        for name in outputs:
-            outputs[name].train_on_shots = True
-            outputs[name].identify_direct = False
+        graphios = {ShotGather.name: ShotGather(model=model, acquire=acquire),
+                    Reftime.name: Reftime(model=model, acquire=acquire),
+                    Vrms.name: Vrms(model=model, acquire=acquire),
+                    Vint.name: Vint(model=model, acquire=acquire),
+                    Vdepth.name: Vdepth(model=model, acquire=acquire)}
+        for name in graphios:
+            graphios[name].train_on_shots = True
+            graphios[name].identify_direct = False
 
-        return model, acquire, inputs, outputs
+        return model, acquire, graphios
 
 
 if __name__ == "__main__":
