@@ -10,7 +10,7 @@ See `DefinedDataset` for examples on how to use this class.
 import os
 import gc
 import fnmatch
-from typing import List
+from typing import List, Dict
 from copy import deepcopy
 
 import tensorflow as tf
@@ -230,7 +230,8 @@ class GeoDataset:
 
     def plot_example(self, filename=None, phase='train', toinputs=None,
                      tooutputs=None, plot_preds=False, apply_weights=True,
-                     pred_dir=None, ims=None):
+                     pred_dir=None, ims=None,
+                     renamed_outputs: Dict[str, str] = None):
         """
         Plot the data and the labels of an example.
 
@@ -260,9 +261,35 @@ class GeoDataset:
             toinputs = [name for name in self.inputs.keys()]
         if tooutputs is None:
             tooutputs = [name for name in self.outputs.keys()]
+        if renamed_outputs is not None:
+            tooutputs = [rename for name, rename in renamed_outputs.items()
+                         if rename is not None]
+            newlabels = {}
+            newweights = {}
+            for rename, name in renamed_outputs.items():
+                if name in inputs:
+                    newlabels[rename] = inputs[name]
+                    newweights[rename] = np.ones_like(inputs[name])
+                elif name in labels:
+                    newlabels[rename] = labels[name]
+                    newweights[rename] = weights[name]
+            labels = newlabels
+            weights = newweights
+
         rows = [inputs, labels]
         inputs_meta = {input: self.inputs[input] for input in toinputs}
-        outputs_meta = {output: self.outputs[output] for output in tooutputs}
+        if renamed_outputs is None:
+            outputs_meta = {output: self.outputs[output]
+                            for output in tooutputs}
+        else:
+            outputs_meta = {}
+            for rename, name in renamed_outputs.items():
+                if name in self.outputs:
+                    outputs_meta[rename] = deepcopy(self.outputs[name])
+                elif name in self.inputs:
+                    outputs_meta[rename] = deepcopy(self.inputs[name])
+            for name, output in outputs_meta.items():
+                output.meta_name = name
         rows_meta = [inputs_meta]
         if outputs_meta:
             rows_meta.append(outputs_meta)
@@ -272,9 +299,15 @@ class GeoDataset:
             for output in weights_meta.values():
                 output.meta_name = "Weights"
             rows_meta.append(weights_meta)
+
         if plot_preds:
-            preds = self.generator.read_predictions(filename, pred_dir)
-            preds = {name: preds[name] for name in tooutputs}
+            if renamed_outputs is None:
+                prednames = tooutputs
+            else:
+                prednames = [rename for rename, name in renamed_outputs.items()
+                             if name is not None]
+            preds = self.generator.read_predictions(filename, pred_dir,
+                                                    prednames=prednames)
             rows.append(preds)
             preds_meta = deepcopy(outputs_meta)
             for output in preds_meta.values():
@@ -286,6 +319,7 @@ class GeoDataset:
                        for row in rows_meta]
         qty_ims = sum(ims_per_row)
         ncols = np.lcm.reduce(ims_per_row)
+
         if ims is None:
             fig = plt.figure(figsize=[16, 8], constrained_layout=False)
             gs = fig.add_gridspec(nrows=nrows, ncols=ncols)
@@ -303,6 +337,7 @@ class GeoDataset:
         n = 0
         for row, row_meta in zip(rows, rows_meta):
             for colname in row:
+
                 naxes = row_meta[colname].naxes
                 input_ims = ims[n:n+naxes]
                 input_axs = axs[n:n+naxes]
@@ -326,6 +361,7 @@ class GeoDataset:
         return fig, axs, ims
 
     def animate(self, phase='train', toinputs=None, tooutputs=None,
+                renamed_outputs: Dict[str, str] = None,
                 plot_preds=False, apply_weights=True, pred_dir=None):
         """
         Produce an animation of a dataset.
@@ -348,21 +384,28 @@ class GeoDataset:
         fig, axs, ims = self.plot_example(phase=phase,
                                           toinputs=toinputs,
                                           tooutputs=tooutputs,
+                                          renamed_outputs=renamed_outputs,
                                           plot_preds=plot_preds,
                                           apply_weights=apply_weights,
                                           pred_dir=pred_dir)
         plt.tight_layout()
 
         def init():
-            self.plot_example(phase=phase, toinputs=toinputs,
-                              tooutputs=tooutputs, ims=ims,
+            self.plot_example(phase=phase,
+                              toinputs=toinputs,
+                              tooutputs=tooutputs,
+                              renamed_outputs=renamed_outputs,
+                              ims=ims,
                               plot_preds=plot_preds,
                               apply_weights=apply_weights, pred_dir=pred_dir)
             return ims
 
         def animate(_):
-            self.plot_example(phase=phase, toinputs=toinputs,
-                              tooutputs=tooutputs, ims=ims,
+            self.plot_example(phase=phase,
+                              toinputs=toinputs,
+                              tooutputs=tooutputs,
+                              renamed_outputs=renamed_outputs,
+                              ims=ims,
                               plot_preds=plot_preds,
                               apply_weights=apply_weights, pred_dir=pred_dir)
             return ims
@@ -378,8 +421,10 @@ class GeoDataset:
                   shuffle: bool = True,
                   tooutputs: List[str] = None,
                   toinputs: List[str] = None,
+                  out2in: bool = False,
+                  renamed_outputs: Dict[str, str] = None,
                   batch_size: int = 1,
-                  num_parallel_calls: int = tf.data.experimental.AUTOTUNE):
+                  num_parallel_calls: int = tf.data.AUTOTUNE):
         """
         Output a `tf.data.dataset` to feed a TensorFlow or Keras network.
 
@@ -387,6 +432,12 @@ class GeoDataset:
                       the "phase" dataset.
         :param tooutputs: The list of the name of the desired outputs.
         :param toinputs: The list of the name of the inputs.
+        :param out2in: If True, all outputs are available as inputs as well
+        :param renamed_outputs: A dict containing the labels that must be copied
+                                under a different name.
+                                Has the format {new_name: old_name}. The new
+                                label can come from the `toputputs` list or
+                                `toinputs` list.
         :param shuffle: If True, shuffles the examples.
         :param batch_size: The size of a batch.
         :param num_parallel_calls: Number of parallel threads for data reading.
@@ -395,17 +446,32 @@ class GeoDataset:
 
         :return: A `tf.data.Dataset` object outputting the batch of examples.
         """
+
+        if toinputs is None:
+            toinputs = [el for el in self.inputs]
+        if tooutputs is None:
+            tooutputs = [el for el in self.outputs]
+        for x in toinputs:
+            for y in tooutputs:
+                if x == y:
+                    raise ValueError("toinputs and toouputs should have should "
+                                     "not share same elements but %s are found "
+                                     "in both " % x)
         phases = {"train": self.datatrain,
                   "validate": self.datavalidate,
                   "test": self.datatest}
         pathstr = os.path.join(phases[phase], 'example_*')
         tfdataset = tf.data.Dataset.list_files(pathstr, shuffle=shuffle)
-
+        tfdataset = tfdataset.cache()
+        if shuffle:
+            tfdataset = tfdataset.shuffle(len(tfdataset),
+                                          reshuffle_each_iteration=True)
         data, labels, weights, _ = self.get_example(toinputs=toinputs,
                                                     tooutputs=tooutputs)
         data_shape = tuple(data[el].shape for el in toinputs)
         label_shapes = tuple((2, *labels[el].shape) for el in tooutputs)
         shapes = data_shape + label_shapes
+        names = toinputs + tooutputs
 
         def get_example(fname):
             data, labels, weights, _ = self.get_example(filename=fname,
@@ -424,17 +490,35 @@ class GeoDataset:
             outs = tuple(tf.reshape(out, shape)
                          for out, shape in zip(outs, shapes))
 
-            data = {el: outs[ii] for ii, el in enumerate(toinputs)}
-            data["filename"] = x
             nin = len(toinputs)
+            data = {el: outs[ii] for ii, el in enumerate(toinputs)}
+            if out2in:
+                for ii, el in enumerate(tooutputs):
+                    data[el] = outs[nin + ii][0]
+
+            data["filename"] = x
             labels = {el: outs[nin + ii] for ii, el in enumerate(tooutputs)}
+            if renamed_outputs is not None:
+                labels = {}
+                for newname, oldname in renamed_outputs.items():
+                    if oldname is not None:
+                        ii = names.index(oldname)
+                        if oldname in toinputs:
+                            labels[newname] = tf.stack((outs[ii],
+                                                        tf.ones_like(outs[ii])))
+                        elif oldname in tooutputs:
+                            labels[newname] = outs[ii]
+                        else:
+                            labels[newname] = None
 
             return data, labels
 
         tfdataset = tfdataset.map(tf_fun,
                                   num_parallel_calls=num_parallel_calls,
                                   deterministic=False)
-        if phase in ["train", "validation"]:
-            tfdataset = tfdataset.repeat()
-        tfdataset = tfdataset.batch(batch_size=batch_size, drop_remainder=True)
+        # if phase in ["train", "validation"]:
+        #     tfdataset = tfdataset.repeat()
+        tfdataset = tfdataset.batch(batch_size=batch_size,
+                                    drop_remainder=True)
+        tfdataset = tfdataset.prefetch(tf.data.AUTOTUNE)
         return tfdataset
