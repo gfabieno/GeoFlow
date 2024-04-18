@@ -7,7 +7,7 @@ Used by the `GeoFlow.GeoDataset.GeoDataset` class.
 import os
 from multiprocessing import Process, Queue
 import queue
-from typing import Dict
+from typing import Dict, List
 
 import numpy as np
 import h5py as h5
@@ -80,7 +80,8 @@ class DatasetGenerator:
             weights = {key: file[key+"_w"][:] for key in self.outputs}
         return inputs, labels, weights
 
-    def read_predictions(self, filename: str, load_dir: str):
+    def read_predictions(self, filename: str, load_dir: str,
+                         prednames: List[str] = None):
         """
         Read one example's predictions from hdf5 file.
 
@@ -89,14 +90,19 @@ class DatasetGenerator:
                          directory to restore the predictions from. Defaults to
                          the name of the network class. This should typically
                          be the network's name.
+        :param prednames  A list of prediction names to read. Default
+                         to self.outputs.
 
         :returns:
             preds: A dictionary of predictions' name-values pairs.
         """
         directory, filename = os.path.split(filename)
         filename = os.path.join(directory, load_dir, filename)
+        if prednames is None:
+            prednames = self.outputs
         with h5.File(filename, "r") as file:
-            preds = {key: file[key][:] for key in self.outputs}
+            preds = {key: file[key][:] for key in prednames
+                     if file[key].size > 1}
         return preds
 
     def write(self, exampleid, savedir, inputs, labels, weights,
