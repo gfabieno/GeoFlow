@@ -377,31 +377,39 @@ class GeoDataset:
                                           reshuffle_each_iteration=True)
         data, labels, weights, _ = self.get_example(phase=phase)
         data_shape = tuple(data[el].shape for el in self.toinputs)
-        label_shapes = tuple((2, *labels[el].shape) for el in self.tooutputs)
-        shapes = data_shape + label_shapes
+        label_shapes = tuple(labels[el].shape for el in self.tooutputs)
+        weights_shapes = tuple(weights[el].shape for el in self.tooutputs
+                               if weights[el] is not None)
+        weights_names = tuple(el for el in self.tooutputs
+                              if weights[el] is not None)
+        shapes = data_shape + label_shapes + weights_shapes
 
         def get_example(fname):
             data, labels, weights, _ = self.get_example(filename=fname)
             data = tuple(np.float32(data[el]) for el in data)
-            labels = tuple([np.float32(labels[el]), np.float32(weights[el])]
-                           for el in labels)
-            return data + labels
+            labels = tuple(np.float32(labels[el]) for el in labels)
+            weights = tuple(np.float32(weights[el]) for el in weights
+                            if weights[el] is not None)
+            return data + labels + weights
 
         def tf_fun(x):
             output_type = ((tf.float32,) * len(self.toinputs)
-                           + (tf.float32,) * len(self.tooutputs))
+                           + (tf.float32,) * len(self.tooutputs)
+                           + (tf.float32,) * len(weights_shapes))
             outs = tf.numpy_function(get_example, inp=[x], Tout=output_type)
             outs = tuple(tf.reshape(out, shape)
                          for out, shape in zip(outs, shapes))
 
             nin = len(self.toinputs)
+            nout = len(self.tooutputs)
             data = {el: outs[ii] for ii, el in enumerate(self.toinputs.keys())}
-
             data["filename"] = x
             labels = {el: outs[nin + ii]
                       for ii, el in enumerate(self.tooutputs.keys())}
+            weights = {el: outs[nin + nout + ii]
+                       for ii, el in enumerate(weights_names)}
 
-            return data, labels
+            return data, labels, weights
 
         tfdataset = tfdataset.map(tf_fun,
                                   num_parallel_calls=num_parallel_calls,
