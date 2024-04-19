@@ -544,6 +544,9 @@ class ShotGather(GraphIO):
 
         return data, weights
 
+    def generate(self, data, props):
+        return data, None
+
 
 class Dispersion(GraphIO):
     name = "dispersion"
@@ -566,7 +569,7 @@ class Dispersion(GraphIO):
         d = d[:, mask]
         d = abs(d)
         d = (d-d.min()) / (d.max()-d.min())
-        return d
+        return d, None
 
     def preprocess(self, data, labels):
         src_pos_all, rec_pos_all = self.acquire.set_rec_src()

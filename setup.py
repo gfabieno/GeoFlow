@@ -7,7 +7,7 @@ with open("README.md", "r") as fh:
 GITHUB_REQUIREMENT = ("{name} @ git+https://github.com/{author}/{name}.git"
                       "@{version}")
 REQUIREMENTS = ["numpy",
-                "tensorflow-gpu==2.3.0",
+                "tensorflow",
                 "scipy",
                 "matplotlib",
                 "natsort",
@@ -15,13 +15,14 @@ REQUIREMENTS = ["numpy",
                 "ray[tune]",
                 "filelock",
                 "natsort",
-                GITHUB_REQUIREMENT.format(author="gfabieno",
-                                          name="SeisCL",
-                                          version="eef941d4e31b5fa0dc7823e491e"
-                                                  "0575ad1e1f423"),
-                GITHUB_REQUIREMENT.format(author="gfabieno",
-                                          name="ModelGenerator",
-                                          version="v1.0.0")]
+                # GITHUB_REQUIREMENT.format(author="gfabieno",
+                #                           name="SeisCL",
+                #                           version="eef941d4e31b5fa0dc7823e491e"
+                #                                   "0575ad1e1f423"),
+                # GITHUB_REQUIREMENT.format(author="gfabieno",
+                #                           name="ModelGenerator",
+                #                           version="v1.0.0")
+                ]
 
 setup(name="GeoFlow",
       version="0.0.1",
