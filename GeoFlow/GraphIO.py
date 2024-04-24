@@ -1,9 +1,7 @@
-from copy import deepcopy
-
 import numpy as np
 from matplotlib import pyplot as plt
 
-from GeoFlow.SeismicGenerator import Acquisition
+from Physics.SeismicGenerator import SeismicAcquisition
 from GeoFlow.EarthModel import EarthModel
 from GeoFlow.SeismicUtilities import (smooth_velocity_wavelength,
                                       generate_reflections_ttime,
@@ -12,7 +10,6 @@ from GeoFlow.SeismicUtilities import (smooth_velocity_wavelength,
                                       random_noise,
                                       random_time_scaling,
                                       random_static,
-                                      top_mute,
                                       mute_nearoffset,
                                       sortcmp,
                                       dispersion_curve)
@@ -29,7 +26,7 @@ class GraphIO:
     name = "Baseoutput"
     naxes = 1
 
-    def __init__(self, model: EarthModel, acquire: Acquisition):
+    def __init__(self, model: EarthModel, acquire: SeismicAcquisition):
         """
         Define the input data format, as implied by `model` and `acquire`.
 
@@ -37,7 +34,7 @@ class GraphIO:
         defined here.
 
         :param acquire: An `Acquisition` object describing seismic acquisition.
-        :type acquire: Acquisition
+        :type acquire: SeismicAcquisition
         :param model: A `VelocityModelGenerator` describing model creation.
         :type model: EarthModel
         """
@@ -145,7 +142,7 @@ class GraphIO:
 class Reftime(GraphIO):
     name = "ref"
 
-    def __init__(self, model: EarthModel, acquire: Acquisition):
+    def __init__(self, model: EarthModel, acquire: SeismicAcquisition):
         super().__init__(model, acquire)
         self.identify_direct = False
         self.train_on_shots = False
@@ -207,7 +204,7 @@ class Vrms(Reftime):
         for ii in range(vp.shape[1]):
             vrms[:, ii] = calculate_vrms(vp[:, ii],
                                          self.model.dh,
-                                         self.acquire.Npad,
+                                         self.acquire.nab,
                                          self.acquire.NT,
                                          self.acquire.dt,
                                          self.acquire.tdelay,
@@ -288,7 +285,7 @@ class Vint(Vrms):
 class Vdepth(Vrms):
     name = "vdepth"
 
-    def __init__(self, model: EarthModel, acquire: Acquisition):
+    def __init__(self, model: EarthModel, acquire: SeismicAcquisition):
         super().__init__(model, acquire)
         self.train_on_shots = False
         self.model_smooth_t = 0
@@ -348,9 +345,9 @@ class Vsdepth(Vrms):
 
     def generate(self, data, props):
         vs = props["vs"]
+        weight = np.ones_like(vs)
         indx = int(vs.shape[1]//2)
         vs = vs[:, [indx]]
-        weight = np.ones_like(vs)
         weight = weight[:, [indx]]
         return vs, weight
 
@@ -389,7 +386,7 @@ class ShotGather(GraphIO):
     name = "shotgather"
 
     def __init__(self,
-                 acquire: Acquisition,
+                 acquire: SeismicAcquisition,
                  model: EarthModel,
                  train_on_shots: bool = False,
                  mute_dir: bool = False,
@@ -403,7 +400,7 @@ class ShotGather(GraphIO):
         """
         Define parameters controlling the preprocessing.
 
-        :param acquire: An `Acquisition` object controlling data creation.
+        :param acquire: An `SeismicAcquisition` object controlling data creation.
         :param model: A `EarthModel` object.
         :param train_on_shots: If true, the data is in shots order, else, it
                                is sorted by CMP.
@@ -551,7 +548,7 @@ class ShotGather(GraphIO):
 class Dispersion(GraphIO):
     name = "dispersion"
 
-    def __init__(self, acquire: Acquisition, model: EarthModel, cmax, cmin,
+    def __init__(self, acquire: SeismicAcquisition, model: EarthModel, cmax, cmin,
                  fmin, fmax, c_log=False, f_log=False):
         self.acquire = acquire
         self.model = model

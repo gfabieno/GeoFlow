@@ -174,7 +174,7 @@ class AcquisitionPermafrost(Acquisition):
         else:
             # Compute several sources.
             l1 = self.Npad + 1
-            l2 = self.model.NX - self.Npad
+            l2 = self.model.nx - self.Npad
             sx = np.arange(l1, l2, self.ds) * self.model.dh
         sz = np.full_like(sx, self.source_depth)
         sid = np.arange(0, sx.shape[0])

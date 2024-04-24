@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 
-from GeoFlow.GeoDataset import GeoDataset
+from Dataset.GeoDataset import GeoDataset
 from GeoFlow.EarthModel import MarineModel
-from GeoFlow.SeismicGenerator import Acquisition
+from Physics.SeismicGenerator import SeismicAcquisition
 from GeoFlow.GraphIO import (Reftime, Vrms, Vint, Vdepth, ShotGather)
 
 class Dataset1Darticle(GeoDataset):
@@ -28,7 +28,7 @@ class Dataset1Darticle(GeoDataset):
         model.vp_min = 1300.0
         model.vp_max = 4000.0
 
-        acquire = Acquisition(model=model)
+        acquire = SeismicAcquisition(model=model)
         acquire.peak_freq = 26
         acquire.df = 5
         acquire.wavefuns = [0, 1]
@@ -40,8 +40,8 @@ class Dataset1Darticle(GeoDataset):
         acquire.gmax = int((470 + 72 * dg * dh) / dh)
         acquire.minoffset = 470
         acquire.fs = False
-        acquire.source_depth = (acquire.Npad + 4) * dh
-        acquire.receiver_depth = (acquire.Npad + 4) * dh
+        acquire.source_depth = (acquire.nab + 4) * dh
+        acquire.receiver_depth = (acquire.nab + 4) * dh
 
         graphios = {ShotGather.name: ShotGather(model=model, acquire=acquire),
                     Reftime.name: Reftime(model=model, acquire=acquire),

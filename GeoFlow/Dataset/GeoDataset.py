@@ -10,7 +10,6 @@ See `DefinedDataset` for examples on how to use this class.
 import os
 import gc
 import fnmatch
-from typing import List, Dict
 from copy import deepcopy
 
 import tensorflow as tf
@@ -20,8 +19,8 @@ from matplotlib import animation
 from natsort import natsorted as sorted
 from collections import OrderedDict
 
-from GeoFlow.DatasetGenerator import DatasetGenerator
-from GeoFlow.SeismicGenerator import Acquisition
+from Dataset.DatasetGenerator import DatasetGenerator
+from Physics.SeismicGenerator import SeismicAcquisition, SeismicGenerator
 from GeoFlow.EarthModel import EarthModel
 from GeoFlow.GraphIO import Reftime, Vrms, Vint, Vdepth, ShotGather
 
@@ -59,9 +58,9 @@ class GeoDataset:
         self.toinputs = toinputs
         self.tooutputs = tooutputs
 
-        (self.model, self.acquire, self.graphios) = self.set_dataset()
+        (self.model, self.physic, self.graphios) = self.set_dataset()
         self.generator = DatasetGenerator(model=self.model,
-                                          acquire=self.acquire,
+                                          physic=self.physic,
                                           graphios=self.graphios)
 
         # Paths of the test, train and validation dataset.
@@ -93,7 +92,7 @@ class GeoDataset:
 
         :return:
             model: A `EarthModel` object that generates models.
-            acquire: An `Acquisition` object that set data creation.
+            physic: An `Physic` object that set data creation.
             graphios: The parallel to `inputs` for graph graphios.
         """
 
@@ -101,16 +100,15 @@ class GeoDataset:
         model.texture_xrange = 3
         model.texture_zrange = 1.95 * model.NZ / 2
 
-        acquire = Acquisition(model=model)
-        acquire.source_depth = (acquire.Npad + 2) * model.dh
-        acquire.receiver_depth = (acquire.Npad + 2) * model.dh
+        acquire = SeismicAcquisition(dh=model.dh, nx=model.NX, nz=model.NZ)
+        physic = SeismicGenerator(acquire=acquire)
         graphios = {ShotGather.name: ShotGather(model=model, acquire=acquire),
                     Reftime.name: Reftime(model=model, acquire=acquire),
                     Vrms.name: Vrms(model=model, acquire=acquire),
                     Vint.name: Vint(model=model, acquire=acquire),
                     Vdepth.name: Vdepth(model=model, acquire=acquire)}
 
-        return model, acquire, graphios
+        return model, physic, graphios
 
     def _getfilelist(self, phase=None):
         """
@@ -130,24 +128,21 @@ class GeoDataset:
             except FileNotFoundError:
                 pass
 
-    def generate_dataset(self, gpus=None, workdirs=None):
+    def generate_dataset(self, nproc=1):
         """
         Generate the training, testing and validation datasets with GPUs.
         """
         seed0 = self.seed0
         self.generator.generate_dataset(self.datatrain, self.trainsize,
-                                        seed0=seed0, gpus=gpus,
-                                        workdirs=workdirs)
+                                        seed0=seed0, nproc=nproc)
 
         seed0 += self.trainsize
         self.generator.generate_dataset(self.datavalidate, self.validatesize,
-                                        seed0=seed0, gpus=gpus,
-                                        workdirs=workdirs)
+                                        seed0=seed0, nproc=nproc)
 
         seed0 += self.validatesize
         self.generator.generate_dataset(self.datatest, self.testsize,
-                                        seed0=seed0, gpus=gpus,
-                                        workdirs=workdirs)
+                                        seed0=seed0, nproc=nproc)
 
     def get_example(self, filename=None,  phase="train", shuffle=True, preprocess=True):
         """

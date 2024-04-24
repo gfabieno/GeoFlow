@@ -5,28 +5,29 @@ Generate the labels (seismic data) using SeisCL.
 Requires the SeisCL python interface.
 """
 
-import os
-import shutil
-
 import numpy as np
+import os
 from matplotlib import pyplot as plt
-
-from SeisCL.SeisCL import SeisCL
+from SeisCL.SeisCL import SeisCL, SeisCLError
 from GeoFlow.SeismicUtilities import random_wavelet_generator
-from GeoFlow.EarthModel import EarthModel
+from .Physic import Physic, PhysicError
 
-
-class Acquisition:
+class SeismicAcquisition:
     """
-    Define all model parameters needed to model seismic data.
+    Define all parameters needed to model seismic data with SeisCL
     """
 
-    def __init__(self, model: EarthModel):
-        self.model = model
+    def __init__(self, dh: float=1.0, nx: int=1000, nz: int=1000, ny: int=None):
+
+        self.dh = dh
+        self.nx = nx
+        self.nz = nz
+        self.ny = ny
+
         # Whether free surface is turned on the top face.
         self.fs = False
         # Number of padding cells of absorbing boundary.
-        self.Npad = 16
+        self.nab = 16
         # Number of times steps.
         self.NT = 2048
         # Time sampling for seismogram (in seconds).
@@ -42,9 +43,9 @@ class Acquisition:
         # Resampling of the shots time axis.
         self.resampling = 10
         # Depth of sources (m).
-        self.source_depth = (self.Npad + 2) * model.dh
+        self.source_depth = (self.nab + 2) * dh
         # Depth of receivers (m).
-        self.receiver_depth = (self.Npad + 2) * model.dh
+        self.receiver_depth = (self.nab + 2) * dh
         # Receiver interval in grid points.
         self.dg = 2
         # Source interval (in 2D).
@@ -86,22 +87,22 @@ class Acquisition:
 
         if self.singleshot:
             # Add just one source in the middle
-            middle = self.model.NX / 2 * self.model.dh
+            middle = self.nx / 2 * self.dh
             sx = np.array([middle])
         elif self.configuration == 'inline':
             # Compute several sources
-            start_idx = self.Npad + 1
+            start_idx = self.nab + 1
             if self.gmin is not None and self.gmin < 0:
                 start_idx += -self.gmin
-            end_idx = self.model.NX - self.Npad
+            end_idx = self.nx - self.nab
             if self.gmax is not None and self.gmax > 0:
                 end_idx += -self.gmax
-            sx = np.arange(start_idx, end_idx, self.ds) * self.model.dh
+            sx = np.arange(start_idx, end_idx, self.ds) * self.dh
         elif self.configuration == 'full':
             # Compute several sources
-            start_idx = self.Npad + 1
-            end_idx = self.model.NX - self.Npad
-            sx = np.arange(start_idx, end_idx, self.ds) * self.model.dh
+            start_idx = self.nab + 1
+            end_idx = self.nx - self.nab
+            sx = np.arange(start_idx, end_idx, self.ds) * self.dh
         sz = np.full_like(sx, self.source_depth)
         sid = np.arange(0, sx.shape[0])
 
@@ -116,18 +117,18 @@ class Acquisition:
             gmin = self.gmin
         else:
             if self.configuration == 'inline':
-                gmin = -(self.model.NX-2*self.Npad) // 2
+                gmin = -(self.nx - 2 * self.nab) // 2
             elif self.configuration == 'full':
-                gmin = self.Npad
+                gmin = self.nab
         if self.gmax is not None:
             gmax = self.gmax
         else:
             if self.configuration == 'inline':
-                gmax = (self.model.NX-2*self.Npad) // 2
+                gmax = (self.nx - 2 * self.nab) // 2
             elif self.configuration == 'full':
-                gmax = self.model.NX - self.Npad
+                gmax = self.nx - self.nab
 
-        gx0 = np.arange(gmin, gmax+1, self.dg) * self.model.dh
+        gx0 = np.arange(gmin, gmax+1, self.dg) * self.dh
         gsid = np.concatenate([np.full_like(gx0, s) for s in sid], axis=0)
         if self.configuration == 'inline':
             gx = np.concatenate([s + gx0 for s in sx], axis=0)
@@ -151,15 +152,15 @@ class Acquisition:
         return random_wavelet_generator(self.NT, self.dt, self.peak_freq,
                                         self.df, self.tdelay)
 
-    def plot_acquisition_geometry(self):
+    def plot_acquisition_geometry(self, model):
         src_pos, rec_pos = self.set_rec_src()
         qty_srcs = src_pos.shape[1]
         src_x, _, _, src_id, _ = src_pos
         rec_x, _, _, rec_src_id, _, _, _, _ = rec_pos
-        props, _, _ = self.model.generate_model()
-        model = props['vp']
-        x_max = self.model.NX * self.model.dh
-        z_max = self.model.NZ * self.model.dh
+        props, _, _ = model.generate_model()
+        vp = props['vp']
+        x_max = self.nx * self.dh
+        z_max = self.nz * self.dh
 
         height_geometry = 12 * (qty_srcs+1) / 72
         fig, axs = plt.subplots(nrows=2, sharex=True,
@@ -175,7 +176,7 @@ class Acquisition:
         axs[0].set_ylim([-.5, qty_srcs-.5])
         axs[0].legend()
 
-        axs[1].imshow(model, origin='upper', extent=[0, x_max, z_max, 0],
+        axs[1].imshow(vp, origin='upper', extent=[0, x_max, z_max, 0],
                       aspect='auto')
         axs[1].set_ylabel("Depth (m)")
         axs[1].set_xlabel("Position (m)")
@@ -184,59 +185,52 @@ class Acquisition:
         plt.show()
 
 
-class SeismicGenerator(SeisCL):
+class SeismicGenerator(Physic):
     """
     Generate seismic data with SeisCL.
     """
 
-    def __init__(self, acquire: Acquisition, model: EarthModel,
-                 workdir="workdir", gpu=0):
+    def __init__(self, acquire: SeismicAcquisition, pid: int=0, ):
         """
-        :param acquire: Parameters for data creation.
-        :type acquire: Acquisition
-        :param model: Model generator.
-        :param model: VelocityModelGenerator
-        :param workdir: Working directory for SeisCL. Must be unique for each
-                        SeismicGenerator object working in parallel.
-        :param gpu: The GPU ID on which to compute data.
+        Interface to SeisCL to generate seismic data.
+
+        :param acquire: An SeismicAcquisition object that defines the seismic acquisition.
+        :param pid : GPU pid to use.
         """
-        super().__init__()
+        super().__init__(pid)
 
         self.acquire = acquire
-        self.model = model
-        # Remove the old working directory and assign a new one.
-        shutil.rmtree(self.workdir, ignore_errors=True)
-        shutil.rmtree(workdir, ignore_errors=True)
-        try:
-            os.rmdir(self.workdir)
-        except FileNotFoundError:
-            pass
-        try:
-            os.rmdir(workdir)
-        except FileNotFoundError:
-            pass
-        self.workdir = workdir
-
-        # Assign constants for modeling with SeisCL.
-        self.N = np.array([model.NZ, model.NX])
-        self.ND = 2
-        self.dh = model.dh  # Grid spacing
-        self.nab = acquire.Npad  # Set padding cells
-        self.dt = acquire.dt  # Time step size
-        self.NT = acquire.NT  # Nb of time steps
-        self.f0 = acquire.peak_freq  # Source frequency
-        self.seisout = acquire.rectype  # Output pressure
-        self.freesurf = int(acquire.fs)  # Free surface
-        self.abs_type = acquire.abs_type # Absorbing boundary type
-        self.L = acquire.L  # Number of attenuation mechanism (L=0 elastic)
-        self.FL = acquire.FL  # Frequencies of the attenuation mechanism
+        workdir = "workdir_seismic" + str(pid)
+        if acquire.ny is not None:
+            N = np.array([acquire.nz, acquire.nx, acquire.ny])
+            nd = 3
+        else:
+            N = np.array([acquire.nz, acquire.nx])
+            nd = 2
 
         # Assign the GPU to SeisCL.
         nouse = np.arange(0, 16)
-        nouse = nouse[nouse != gpu]
-        self.no_use_GPUs = nouse
+        nouse = nouse[nouse != self.pid]
 
         self.src_pos_all, self.rec_pos_all = acquire.set_rec_src()
+
+        self.seiscl = SeisCL(workdir=workdir,
+                             N=N,
+                             ND=nd,
+                             dh=acquire.dh,
+                             nab=acquire.nab,
+                             dt=acquire.dt,
+                             NT=acquire.NT,
+                             f0=acquire.peak_freq,
+                             seisout=acquire.rectype,
+                             freesurf=int(acquire.fs),
+                             abs_type=acquire.abs_type,
+                             L=acquire.L,
+                             FL=acquire.FL,
+                             no_use_GPUs = nouse,
+                             rec_pos_all=self.rec_pos_all,
+                             src_pos_all=self.src_pos_all,
+                             )
         self.resampling = acquire.resampling
 
         #self.wavelet_generator = acquire.source_generator()
@@ -249,10 +243,29 @@ class SeismicGenerator(SeisCL):
 
         :return: An array containing the modeled seismic data.
         """
-        self.src_all = None  # Reset source to generate new random source.
-        self.set_forward(self.src_pos_all[3, :], props, withgrad=False)
-        self.execute()
-        data = self.read_data()
-        data = data[0][::self.resampling, :]  # Resample data to reduce space.
+        self.seiscl.src_all = None  # Reset source to generate new random source.
+        if not os.path.isdir(self.seiscl.workdir):
+            print("pid:" + self.pid + ", workdir is " + self.seiscl.workdir)
+            os.mkdir(self.seiscl.workdir)
+        try:
 
+            self.seiscl.set_forward(self.src_pos_all[3, :], props,
+                                    withgrad=False)
+            self.seiscl.execute()
+            data = self.seiscl.read_data()
+        except SeisCLError as e:
+            raise PhysicError("SeisCL error: " + str(e))
+        data = [el[::self.resampling, :] for el in data]
+        # concatenate all the recorded components on axis 1
+        data = np.concatenate(data, axis=1)
         return data
+
+    def copy(self, pid):
+        """
+        Copy the physic object.
+
+        :returns:
+            physic: A new physic object.
+        """
+        selfcopy = self.__class__(self.acquire, pid=pid)
+        return selfcopy

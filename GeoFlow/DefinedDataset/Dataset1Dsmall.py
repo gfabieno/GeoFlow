@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 
-from GeoFlow.GeoDataset import GeoDataset
+from Dataset.GeoDataset import GeoDataset
 
 class Dataset1Dsmall(GeoDataset):
     def set_dataset(self):
-        model, acquire, graphios = super().set_dataset()
+        model, physic, graphios = super().set_dataset()
         for name in graphios:
             graphios[name].train_on_shots = True
-        return model, acquire, graphios
+        return model, physic, graphios
 
 
 if __name__ == "__main__":

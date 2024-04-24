@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Define parameters for different Datasets"""
 
-from GeoFlow.GeoDataset import GeoDataset
+from Dataset.GeoDataset import GeoDataset
 from GeoFlow.EarthModel import MarineModel
-from GeoFlow.SeismicGenerator import Acquisition
+from Physics.SeismicGenerator import SeismicAcquisition
 from GeoFlow.GraphIO import (Reftime, Vrms, Vint, Vdepth, ShotGather)
 
 
@@ -42,19 +42,19 @@ class Dataset2Dtest(GeoDataset):
         model.dip_max = 10
         model.ddip_max = 4
 
-        acquire = Acquisition(model=model)
+        acquire = SeismicAcquisition(model=model)
         acquire.dt = 0.0008
         acquire.NT = 2560
         acquire.resampling = 10
         acquire.dg = 6
         acquire.ds = 12
-        acquire.gmin = acquire.Npad + 4 * acquire.dg
-        acquire.gmax = model.NX - acquire.gmin - acquire.Npad
+        acquire.gmin = acquire.nab + 4 * acquire.dg
+        acquire.gmax = model.NX - acquire.gmin - acquire.nab
         acquire.peak_freq = 26
         acquire.df = 5
         acquire.wavefuns = [0, 1]
-        acquire.source_depth = (acquire.Npad + 4) * dh
-        acquire.receiver_depth = (acquire.Npad + 4) * dh
+        acquire.source_depth = (acquire.nab + 4) * dh
+        acquire.receiver_depth = (acquire.nab + 4) * dh
         acquire.tdelay = 2.0 / (acquire.peak_freq - acquire.df)
         acquire.singleshot = False
 

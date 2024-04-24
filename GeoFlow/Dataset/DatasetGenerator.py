@@ -7,16 +7,14 @@ Used by the `GeoFlow.GeoDataset.GeoDataset` class.
 import os
 from multiprocessing import Process, Queue
 import queue
-from typing import Dict, List
+from typing import Dict
 
 import numpy as np
 import h5py as h5
 from filelock import FileLock, Timeout
-from tensorflow.config import list_physical_devices
-from SeisCL.SeisCL import SeisCLError
 
 from GeoFlow.EarthModel import EarthModel
-from GeoFlow.SeismicGenerator import SeismicGenerator, Acquisition
+from Physics.Physic import Physic, PhysicError
 from GeoFlow.GraphIO import GraphIO
 
 
@@ -25,27 +23,21 @@ class DatasetGenerator:
     Generate a complete dataset.
     """
 
-    def __init__(self, model: EarthModel, acquire: Acquisition,
-                 graphios: Dict[str, GraphIO], gpu: int = 0,
-                 workdir: str = None):
+    def __init__(self, model: EarthModel, physic: Physic,
+                 graphios: Dict[str, GraphIO]):
         """
         Generate a dataset as implied by the arguments.
 
         :param model: A `EarthModel` that can create the earth
                       properties.
-        :param acquire: An Acquisition object controlling the data creation.
+        :param physic: A Physic object that can generate geophysical data.
         :param graphios: A dict of GraphIO that generate the inputs and labels
                         of the network from the generated data and earth
                         properties.
-        :param gpu:    The GPU id to use for generating the data.
         """
         self.model = model
         self.graphios = graphios
-        self.acquire = acquire
-        if workdir is None:
-            workdir = f"workdir{gpu}"
-        self.seismic = SeismicGenerator(acquire, model, gpu=gpu,
-                                        workdir=workdir)
+        self.physic = physic
 
     def new_example(self, seed):
         """
@@ -54,7 +46,7 @@ class DatasetGenerator:
         :param seed: Seed of the model to generate.
         """
         props, _, _ = self.model.generate_model(seed=seed)
-        data = self.seismic.compute_data(props)
+        data = self.physic.compute_data(props)
 
         features = {}
         weights = {}
@@ -161,8 +153,7 @@ class DatasetGenerator:
                          savepath: str,
                          nexamples: int,
                          seed0: int = None,
-                         gpus: list = None,
-                         workdirs: list = None):
+                         nproc: int = 1):
         """
         Create a dataset on multiple GPUs.
 
@@ -170,30 +161,22 @@ class DatasetGenerator:
         :param nexamples: Quantity of examples to generate.
         :param seed0: First seed of the first example in the dataset. Seeds are
                       incremented by 1 at each example.
-        :param gpus: List of GPU IDs for data creation. Defaults to all GPUs.
+        :param nproc: Number of parralel generators to use. The Physics class
+                      handle which ressource should be used
 
         """
         try:
             os.makedirs(savepath)
         except FileExistsError:
             pass
-        if gpus is None:
-            #TODO do not rely on tensorflow to list gpu
-            gpus = [device.name for device in list_physical_devices('GPU')]
-            gpus = [int(gpu.split(':')[-1]) for gpu in gpus]
-        if workdirs is None:
-            workdirs = [f"workdir{gpu}" for gpu in gpus]
 
         exampleids = Queue()
         for el in np.arange(seed0, seed0 + nexamples):
             exampleids.put(el)
         generators = []
-        for i, workdir in zip(gpus, workdirs):
-            sg = self.__class__(model=self.model,
-                                acquire=self.acquire,
-                                graphios=self.graphios,
-                                gpu=i,
-                                workdir=workdir)
+        for i in range(nproc):
+            sg = self.__class__(model=self.model, physic=self.physic.copy(i),
+                                graphios=self.graphios)
             thisgen = DatasetProcess(savepath, sg, exampleids)
             thisgen.start()
             generators.append(thisgen)
@@ -246,7 +229,7 @@ class DatasetProcess(Process):
                                                   weights, filename=filename)
                 except Timeout:
                     continue
-                except (IndexError, ValueError, SeisCLError) as error:
+                except (ValueError, PhysicError) as error:
                     print(f"WARNING: {error}")
                     os.remove(filepath + '.lock')
                 else:

@@ -426,7 +426,7 @@ def build_time_to_depth_converter(dataset, input_shape, batch_size,
     resampling = dataset.acquire.resampling
     tdelay = dataset.acquire.tdelay
     tdelay = round(tdelay / (dt*resampling))  # Convert to unitless time steps.
-    nz = dataset.model.NZ
+    nz = dataset.model.nz
     source_depth = dataset.acquire.source_depth
     max_depth = nz - int(source_depth / dh)
 
