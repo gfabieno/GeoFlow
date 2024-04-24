@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Define parameters for different Datasets"""
 
-from Dataset.GeoDataset import GeoDataset
-from GeoFlow.EarthModel import MarineModel
+from GeoDataset.GeoDataset import GeoDataset
+from EarthModels import MarineElastic
 from Physics.SeismicGenerator import SeismicAcquisition
 from GeoFlow.GraphIO import (Reftime, Vrms, Vint, Vdepth, ShotGather)
 
@@ -21,7 +21,7 @@ class Dataset2Dtest(GeoDataset):
         self.validatesize = 0
         self.testsize = 0
 
-        model = MarineModel()
+        model = MarineElastic()
         model.NX = 500
         model.NZ = 300
         model.dh = dh = 10

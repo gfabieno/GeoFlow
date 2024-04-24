@@ -19,10 +19,8 @@ from matplotlib import animation
 from natsort import natsorted as sorted
 from collections import OrderedDict
 
-from Dataset.DatasetGenerator import DatasetGenerator
-from Physics.SeismicGenerator import SeismicAcquisition, SeismicGenerator
-from GeoFlow.EarthModel import EarthModel
-from GeoFlow.GraphIO import Reftime, Vrms, Vint, Vdepth, ShotGather
+from GeoDataset.DatasetGenerator import DatasetGenerator
+
 
 
 class GeoDataset:
@@ -91,24 +89,12 @@ class GeoDataset:
         Override this method to set the parameters of a dataset.
 
         :return:
-            model: A `EarthModel` object that generates models.
+            model: A `ModelGenerator` object that generates models.
             physic: An `Physic` object that set data creation.
             graphios: The parallel to `inputs` for graph graphios.
         """
 
-        model = EarthModel()
-        model.texture_xrange = 3
-        model.texture_zrange = 1.95 * model.NZ / 2
-
-        acquire = SeismicAcquisition(dh=model.dh, nx=model.NX, nz=model.NZ)
-        physic = SeismicGenerator(acquire=acquire)
-        graphios = {ShotGather.name: ShotGather(model=model, acquire=acquire),
-                    Reftime.name: Reftime(model=model, acquire=acquire),
-                    Vrms.name: Vrms(model=model, acquire=acquire),
-                    Vint.name: Vint(model=model, acquire=acquire),
-                    Vdepth.name: Vdepth(model=model, acquire=acquire)}
-
-        return model, physic, graphios
+        raise NotImplementedError("This method should be implemented in a subclass.")
 
     def _getfilelist(self, phase=None):
         """

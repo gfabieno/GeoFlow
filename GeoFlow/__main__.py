@@ -68,7 +68,7 @@ def main(args=None, use_tune=False):
 
 
 def parse_args():
-    from GeoFlow import DefinedDataset, DefinedNN
+    from GeoFlow import DefinedDatasets, DefinedNN
 
     args, unknown_args = parser.parse_known_args()
     assert not (args.train and args.test)
@@ -76,7 +76,7 @@ def parse_args():
     args.nn = getattr(nn_module, args.nn)
     args.params = getattr(nn_module, args.params)
     args.params = args.params(is_training=args.train)
-    args.dataset = getattr(DefinedDataset, args.dataset)(args.noise)
+    args.dataset = getattr(DefinedDatasets, args.dataset)(args.noise)
     for arg, value in zip(unknown_args[::2], unknown_args[1::2]):
         arg = arg.strip('-')
         if arg in args.params.__dict__.keys():

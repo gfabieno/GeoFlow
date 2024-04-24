@@ -15,7 +15,7 @@ from tensorflow.keras.callbacks import TensorBoard, ModelCheckpoint
 from tensorflow.config import list_physical_devices
 from ray.tune.integration.keras import TuneReportCheckpointCallback
 
-from Dataset.GeoDataset import GeoDataset
+from GeoDataset.GeoDataset import GeoDataset
 
 WEIGHTS_NAME = "checkpoint_{epoch}"
 

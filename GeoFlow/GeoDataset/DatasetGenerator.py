@@ -13,7 +13,7 @@ import numpy as np
 import h5py as h5
 from filelock import FileLock, Timeout
 
-from GeoFlow.EarthModel import EarthModel
+from ModelGenerator import ModelGenerator
 from Physics.Physic import Physic, PhysicError
 from GeoFlow.GraphIO import GraphIO
 
@@ -23,12 +23,12 @@ class DatasetGenerator:
     Generate a complete dataset.
     """
 
-    def __init__(self, model: EarthModel, physic: Physic,
+    def __init__(self, model: ModelGenerator, physic: Physic,
                  graphios: Dict[str, GraphIO]):
         """
         Generate a dataset as implied by the arguments.
 
-        :param model: A `EarthModel` that can create the earth
+        :param model: A `SimpleElastic` that can create the earth
                       properties.
         :param physic: A Physic object that can generate geophysical data.
         :param graphios: A dict of GraphIO that generate the inputs and labels

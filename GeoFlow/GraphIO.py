@@ -2,7 +2,7 @@ import numpy as np
 from matplotlib import pyplot as plt
 
 from Physics.SeismicGenerator import SeismicAcquisition
-from GeoFlow.EarthModel import EarthModel
+from ModelGenerator import ModelGenerator
 from GeoFlow.SeismicUtilities import (smooth_velocity_wavelength,
                                       generate_reflections_ttime,
                                       vdepth2time,
@@ -26,7 +26,7 @@ class GraphIO:
     name = "Baseoutput"
     naxes = 1
 
-    def __init__(self, model: EarthModel, acquire: SeismicAcquisition):
+    def __init__(self, model: ModelGenerator, acquire: SeismicAcquisition):
         """
         Define the input data format, as implied by `model` and `acquire`.
 
@@ -36,7 +36,7 @@ class GraphIO:
         :param acquire: An `Acquisition` object describing seismic acquisition.
         :type acquire: SeismicAcquisition
         :param model: A `VelocityModelGenerator` describing model creation.
-        :type model: EarthModel
+        :type model: ModelGenerator
         """
         self.acquire = acquire
         self.model = model
@@ -51,9 +51,9 @@ class GraphIO:
         :param axs: The axes on which to plot.
         :param cmap: The colormap.
         :param vmin: Minimum value of the colormap. If None, defaults to
-                     `self.model.vp_min`.
+                     the minimum of `self.model.properties`.
         :param vmax: Maximum value of the colormap. If None, defaults to
-                     `self.model.vp_max`.
+                     the maximum of `self.model.properties`.
         :param clip: Clipping of the data.
         :param ims: If provided, the images' data is updated.
 
@@ -142,7 +142,7 @@ class GraphIO:
 class Reftime(GraphIO):
     name = "ref"
 
-    def __init__(self, model: EarthModel, acquire: SeismicAcquisition):
+    def __init__(self, model: ModelGenerator, acquire: SeismicAcquisition):
         super().__init__(model, acquire)
         self.identify_direct = False
         self.train_on_shots = False
@@ -285,7 +285,7 @@ class Vint(Vrms):
 class Vdepth(Vrms):
     name = "vdepth"
 
-    def __init__(self, model: EarthModel, acquire: SeismicAcquisition):
+    def __init__(self, model: ModelGenerator, acquire: SeismicAcquisition):
         super().__init__(model, acquire)
         self.train_on_shots = False
         self.model_smooth_t = 0
@@ -387,7 +387,7 @@ class ShotGather(GraphIO):
 
     def __init__(self,
                  acquire: SeismicAcquisition,
-                 model: EarthModel,
+                 model: ModelGenerator,
                  train_on_shots: bool = False,
                  mute_dir: bool = False,
                  random_static: bool = False,
@@ -401,7 +401,7 @@ class ShotGather(GraphIO):
         Define parameters controlling the preprocessing.
 
         :param acquire: An `SeismicAcquisition` object controlling data creation.
-        :param model: A `EarthModel` object.
+        :param model: A `ModelGenerator` object.
         :param train_on_shots: If true, the data is in shots order, else, it
                                is sorted by CMP.
         :param mute_dir: If true, mute direct arrival.
@@ -548,7 +548,7 @@ class ShotGather(GraphIO):
 class Dispersion(GraphIO):
     name = "dispersion"
 
-    def __init__(self, acquire: SeismicAcquisition, model: EarthModel, cmax, cmin,
+    def __init__(self, acquire: SeismicAcquisition, model: ModelGenerator, cmax, cmin,
                  fmin, fmax, c_log=False, f_log=False):
         self.acquire = acquire
         self.model = model

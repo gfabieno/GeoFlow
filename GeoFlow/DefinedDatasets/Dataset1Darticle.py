@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 
-from Dataset.GeoDataset import GeoDataset
-from GeoFlow.EarthModel import MarineModel
+from GeoDataset.GeoDataset import GeoDataset
+from EarthModels import MarineElastic
 from Physics.SeismicGenerator import SeismicAcquisition
 from GeoFlow.GraphIO import (Reftime, Vrms, Vint, Vdepth, ShotGather)
 
@@ -15,7 +15,7 @@ class Dataset1Darticle(GeoDataset):
             self.graphios[ShotGather.name].random_noise_max = 0.02
 
     def set_dataset(self):
-        model = MarineModel()
+        model = MarineElastic()
         model.layer_dh_min = 5
         model.layer_num_min = 48
         model.dh = dh = 6.25

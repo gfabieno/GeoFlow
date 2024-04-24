@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 
-from Dataset.GeoDataset import GeoDataset
 
-class Dataset1Dsmall(GeoDataset):
+from .DefeaultDataset import DefaultDataset
+class Dataset1Dsmall(DefaultDataset):
     def set_dataset(self):
         model, physic, graphios = super().set_dataset()
         for name in graphios:

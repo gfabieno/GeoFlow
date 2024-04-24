@@ -1,4 +1,2 @@
-from .Dataset import GeoDataset
-from .EarthModel import EarthModel
-
+from .GeoDataset import GeoDataset
 

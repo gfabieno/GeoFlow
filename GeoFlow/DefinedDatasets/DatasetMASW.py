@@ -2,13 +2,14 @@
 
 import numpy as np
 
-from GeoFlow import GeoDataset, EarthModel, Acquisition
+from GeoFlow import GeoDataset
+from GeoFlow.Physics import SeismicAcquisition
 from GeoFlow.GraphIO import Vsdepth, ShotGather, Dispersion
 from ModelGenerator import (Sequence, Stratigraphy, Deformation,
-                            Property, Lithology)
+                            Property, Lithology, ModelGenerator)
 
 
-class MaswModel(EarthModel):
+class MaswModel(ModelGenerator):
     def build_stratigraphy(self):
         dh = self.dh
 
@@ -94,7 +95,7 @@ class MaswModel(EarthModel):
         return props2D, layerids, layers
 
 
-class AquisitionMASW(Acquisition):
+class AquisitionMASW(SeismicAcquisition):
     def set_rec_src(self):
         # In meters.
         dh = self.model.dh

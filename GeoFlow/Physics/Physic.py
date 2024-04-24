@@ -1,9 +1,9 @@
 
-from copy import copy
 
 class Physic:
     """
-    A class that can generate geophysical data.
+    The base class that can generate geophysical data. This class should be
+    subclassed to implement the specific physic object.
     """
     def __init__(self, pid=0):
         """

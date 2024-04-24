@@ -3,14 +3,13 @@
 import numpy as np
 
 from GeoFlow import GeoDataset
-from GeoFlow import Acquisition
-from GeoFlow import Vpdepth, Vsdepth, ShotGather, Dispersion
-from GeoFlow import EarthModel
+from GeoFlow.Physics import SeismicAcquisition
+from GeoFlow.GraphIO import Vpdepth, Vsdepth, ShotGather, Dispersion
 from ModelGenerator import (Property, Lithology, Deformation, Sequence,
-                            Stratigraphy)
+                            Stratigraphy, ModelGenerator)
 
 
-class PermafrostModel(EarthModel):
+class PermafrostModel(ModelGenerator):
     def build_stratigraphy(self):
         lithologies = {}
 
@@ -159,7 +158,7 @@ class PermafrostModel(EarthModel):
         return props2d, layerids, layers
 
 
-class AcquisitionPermafrost(Acquisition):
+class AcquisitionPermafrost(SeismicAcquisition):
     """
     Fix the survey geometry for the ARAC05 survey on the Beaufort Sea.
     """
