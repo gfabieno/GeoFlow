@@ -14,7 +14,7 @@ import h5py as h5
 from filelock import FileLock, Timeout
 
 from ModelGenerator import ModelGenerator
-from Physics.Physic import Physic, PhysicError
+from GeoFlow.Physics.Physic import Physic, PhysicError
 from GeoFlow.GraphIO import GraphIO
 
 

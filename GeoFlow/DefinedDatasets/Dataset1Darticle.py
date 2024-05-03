@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 
-from GeoDataset.GeoDataset import GeoDataset
-from EarthModels import MarineElastic
-from Physics.SeismicGenerator import SeismicAcquisition
+from GeoFlow import GeoDataset
+from GeoFlow.EarthModels import MarineElastic
+from GeoFlow.Physics.SeismicGenerator import SeismicAcquisition
 from GeoFlow.GraphIO import (Reftime, Vrms, Vint, Vdepth, ShotGather)
 
 class Dataset1Darticle(GeoDataset):

@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Define parameters for different Datasets"""
 
-from GeoDataset.GeoDataset import GeoDataset
-from EarthModels import MarineElastic
-from Physics.SeismicGenerator import SeismicAcquisition
+from GeoFlow import GeoDataset
+from GeoFlow.EarthModels import MarineElastic
+from GeoFlow.Physics.SeismicGenerator import SeismicAcquisition
 from GeoFlow.GraphIO import (Reftime, Vrms, Vint, Vdepth, ShotGather)
 
 
