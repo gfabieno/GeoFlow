@@ -1,18 +1,18 @@
 import numpy as np
 from matplotlib import pyplot as plt
 
-from Physics.SeismicGenerator import SeismicAcquisition
+from .Physics.SeismicGenerator import SeismicAcquisition
 from ModelGenerator import ModelGenerator
-from GeoFlow.SeismicUtilities import (smooth_velocity_wavelength,
-                                      generate_reflections_ttime,
-                                      vdepth2time,
-                                      calculate_vrms,
-                                      random_noise,
-                                      random_time_scaling,
-                                      random_static,
-                                      mute_nearoffset,
-                                      sortcmp,
-                                      dispersion_curve)
+from .SeismicUtilities.Numpy import (smooth_velocity_wavelength,
+                                              generate_reflections_ttime,
+                                              vdepth2time,
+                                              calculate_vrms,
+                                              random_noise,
+                                              random_time_scaling,
+                                              random_static,
+                                              mute_nearoffset,
+                                              sortcmp,
+                                              dispersion_curve)
 
 
 class GraphIO:

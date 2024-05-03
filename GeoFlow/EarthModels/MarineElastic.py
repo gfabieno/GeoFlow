@@ -1,7 +1,7 @@
 from ModelGenerator import Property, Lithology, Deformation, Sequence, \
     Stratigraphy
 
-from EarthModels import SimpleElastic
+from .SimpleElastic import SimpleElastic
 
 
 class MarineElastic(SimpleElastic):
