@@ -9,7 +9,7 @@ import numpy as np
 import os
 from matplotlib import pyplot as plt
 from SeisCL.SeisCL import SeisCL, SeisCLError
-from GeoFlow.SeismicUtilities import random_wavelet_generator
+from GeoFlow.SeismicUtilities.Numpy import random_wavelet_generator
 from .Physic import Physic, PhysicError
 
 class SeismicAcquisition:
