@@ -16,8 +16,8 @@ REQUIREMENTS = ["numpy",
                 "natsort",
                 GITHUB_REQUIREMENT.format(author="gfabieno",
                                           name="SeisCL",
-                                          version="eef941d4e31b5fa0dc7823e491e"
-                                                  "0575ad1e1f423"),
+                                          version="06dc5e01c4d14c05e9517a22abf"
+                                                  "be162540db3a6"),
                 GITHUB_REQUIREMENT.format(author="gfabieno",
                                           name="ModelGenerator",
                                           version="v1.0.0")]
@@ -32,6 +32,9 @@ setup(name="GeoFlow",
       url="https://github.com/gfabieno/GeoFlow",
       packages=find_packages(exclude=["Datasets", "logs"]),
       install_requires=REQUIREMENTS,
+      # The torch seismic backend (`Acquisition.backend = "torch"`) also needs
+      # SeisCL built with its PyTorch binding (see README.md).
+      extras_require={"torch": ["torch"]},
       classifiers=["Programming Language :: Python :: 3",
                    "License :: OSI Approved :: MIT License",
                    "Operating System :: OS Independent"],

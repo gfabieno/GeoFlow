@@ -8,7 +8,9 @@ from GeoFlow.GraphIO import (Reftime, Vrms, Vint, Vdepth, ShotGather)
 
 
 class Dataset2Dtest(GeoDataset):
-    def __init__(self, noise=False):
+    def __init__(self, noise=False, backend="legacy"):
+        # Seismic backend, "legacy" or "torch" (see `Acquisition.backend`).
+        self.backend = backend
         super().__init__()
         if noise:
             for input in self.inputs.values():
@@ -58,6 +60,7 @@ class Dataset2Dtest(GeoDataset):
         acquire.receiver_depth = (acquire.Npad + 4) * dh
         acquire.tdelay = 2.0 / (acquire.peak_freq - acquire.df)
         acquire.singleshot = False
+        acquire.backend = self.backend
 
         inputs = {ShotGather.name: ShotGather(model=model, acquire=acquire)}
         outputs = {Reftime.name: Reftime(model=model, acquire=acquire),
