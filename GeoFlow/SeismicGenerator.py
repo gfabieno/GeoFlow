@@ -388,7 +388,6 @@ class TorchSeismicGenerator:
         """
         self.acquire = acquire
         self.model = model
-        self.gpu = gpu
         self.src_pos_all, self.rec_pos_all = acquire.set_rec_src()
         self.resampling = acquire.resampling
         self.wavelet_generator = acquire.source_generator()
@@ -439,11 +438,7 @@ class TorchSeismicGenerator:
         cfg.FREESURF = int(acquire.fs)
         cfg.f0 = float(acquire.peak_freq)
         cfg.L = int(acquire.L)
-        if acquire.L > 0:
-            FL = np.atleast_1d(acquire.FL).astype(float)
-            cfg.FL = [float(f) for f in FL[:acquire.L]]
-        else:
-            cfg.FL = []
+        cfg.FL = [float(f) for f in np.atleast_1d(acquire.FL)[:acquire.L]]
         cfg.par_type = 0
         for name in CLASS_DEFAULTS:
             setattr(cfg, name, class_default(name))
@@ -458,18 +453,17 @@ class TorchSeismicGenerator:
         :raise ValueError: If a source or a receiver is out of place.
         """
         nab = self.acquire.Npad
-        N = {"z": self.model.NZ, "x": self.model.NX}
-        rows = {"z": 2, "x": 0}
-        for axis in ("z", "x"):
+        for axis, row, size in (("z", 2, self.model.NZ),
+                                ("x", 0, self.model.NX)):
             nmin = nab
             if axis == "z" and int(self.acquire.fs) == 1:
                 nmin = 0
             elif axis == "z" and int(self.acquire.fs) == 2:
                 nmin = class_default("FDORDER") // 2
-            nmax = N[axis] - nab
+            nmax = size - nab
             for name, pos in (("Sources", self.src_pos_all),
                               ("Receivers", self.rec_pos_all)):
-                cells = pos[rows[axis], :] / self.model.dh
+                cells = pos[row, :] / self.model.dh
                 if np.any(cells < nmin) or np.any(cells > nmax):
                     raise ValueError(f"{name} are out of model or in ABC")
 

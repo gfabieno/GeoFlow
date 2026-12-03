@@ -5,8 +5,7 @@ Used by the `GeoFlow.GeoDataset.GeoDataset` class.
 """
 
 import os
-import multiprocessing
-from multiprocessing import Process, Queue
+from multiprocessing import Process, Queue, get_context
 from multiprocessing.context import SpawnProcess
 import queue
 from typing import Dict
@@ -194,11 +193,9 @@ class DatasetGenerator:
         if torch_backend:
             # This process may have initialized CUDA already, and a process
             # forked after that cannot use CUDA: start new processes instead.
-            exampleids = multiprocessing.get_context("spawn").Queue()
-            process_class = SpawnDatasetProcess
+            exampleids = get_context("spawn").Queue()
         else:
             exampleids = Queue()
-            process_class = DatasetProcess
         for el in np.arange(seed0, seed0 + nexamples):
             exampleids.put(el)
         generators = []
@@ -209,7 +206,10 @@ class DatasetGenerator:
                                 outputs=self.outputs,
                                 gpu=i,
                                 workdir=workdir)
-            thisgen = process_class(savepath, sg, exampleids, gpu=i)
+            if torch_backend:
+                thisgen = SpawnDatasetProcess(savepath, sg, exampleids, gpu=i)
+            else:
+                thisgen = DatasetProcess(savepath, sg, exampleids)
             thisgen.start()
             generators.append(thisgen)
         for gen in generators:
@@ -224,26 +224,20 @@ class DatasetProcess(Process):
     def __init__(self,
                  savepath: str,
                  data_generator: DatasetGenerator,
-                 seeds: Queue,
-                 gpu: int = 0):
+                 seeds: Queue):
         """
         Initialize a `DatasetGenerator` object.
 
         :param savepath: Path at which to create the dataset.
         :param data_generator: A `DatasetGenerator` object to create examples.
         :param seeds: A `Queue` containing the seeds of models to generate.
-        :param gpu: Index of the GPU of this process among the GPUs visible
-                    to the parent process.
         """
         super().__init__()
 
         self.savepath = savepath
         self.data_generator = data_generator
         self.seeds = seeds
-        self.gpu = gpu
         self.backend = getattr(data_generator.acquire, "backend", "legacy")
-        # Read in the parent: the child must not see its own, changed value.
-        self.parent_gpus = visible_gpus() if self.backend == "torch" else None
         if not os.path.isdir(savepath):
             os.mkdir(savepath)
 
@@ -292,6 +286,17 @@ class SpawnDatasetProcess(DatasetProcess):
     """
 
     _start_method = "spawn"
+
+    def __init__(self, savepath: str, data_generator: DatasetGenerator,
+                 seeds: Queue, gpu: int = 0):
+        """
+        :param gpu: Index of the GPU of this process among the GPUs visible
+                    to the parent process.
+        """
+        super().__init__(savepath, data_generator, seeds)
+        self.gpu = gpu
+        # Read in the parent: the child must not see its own, changed value.
+        self.parent_gpus = visible_gpus()
 
     @staticmethod
     def _Popen(process_obj):
