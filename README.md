@@ -81,3 +81,36 @@ pip install .
 The main Python requirements are:
 * [tensorflow](https://www.tensorflow.org)
 * [SeisCL](https://github.com/gfabieno/SeisCL). Navigate to the directory of the SeisCL installation and follow the instruction in the README. Preferred compiling options for this project are api=opencl (use OpenCL, which is faster than CUDA for small models) and nompi=1, because no MPI parallelization is required. Be sure to install SeisCL's python wrapper.
+
+#### c) Optional: the SeisCL.torch backend
+
+By default, GeoFlow computes seismic data with the `SeisCL` class, which
+writes HDF5 files and runs the `SeisCL_MPI` program (CUDA or OpenCL). The
+`torch` backend uses instead the in-memory CUDA binding `SeisCL.torch` of the
+`devel` branch of SeisCL: no files, no subprocess, and the compiled engine is
+kept between calls. It gives the same data as the default backend (equal bit
+for bit on SeisCL `06dc5e0`, on a heterogeneous test model).
+
+Build it in the SeisCL folder, with the `torch` of your environment:
+```
+mkdir build && cd build && cmake .. -DBUILD_TORCH_CORE=1 && make && cd ..
+SEISCL_BUILD_TORCH=1 pip install -e .[torch]
+```
+then select it in the acquisition of a dataset:
+```python
+acquire.backend = "torch"   # default: "legacy"
+```
+Limits:
+* CUDA only. Each data-generation process uses one GPU: GeoFlow starts one
+  process per GPU with `spawn` and sets its `CUDA_VISIBLE_DEVICES`, so the
+  script that generates a dataset must protect its main code with
+  `if __name__ == "__main__":`.
+* SeisCL.torch does not output the pressure `p`; GeoFlow records `sxx` and
+  `szz` and computes `p = (sxx + szz) / 2`, as SeisCL does.
+* `pip install .` asks for `tensorflow-gpu==2.3.0` (Python <= 3.8), and
+  ModelGenerator v1.0.0 needs `numpy < 1.24` (`np.int`) and `scipy < 1.13`.
+  A tested environment for data generation: Python 3.11, `numpy==1.23.5`,
+  `scipy==1.11.4`, `tensorflow-cpu==2.14.1`, `torch==2.5.1+cu121`, then
+  `pip install --no-deps -e .`. Do not install a CUDA build of TensorFlow
+  next to a CUDA `torch` built for another CUDA version: the torch backend
+  then finds no GPU.
